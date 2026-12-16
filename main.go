@@ -1,4 +1,4 @@
-// Command gsm-tui shows Google Secret Manager secrets across environments in
+// Command gsm shows Google Secret Manager secrets across environments in
 // one grid.
 package main
 
@@ -21,7 +21,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "gsm-tui:", err)
+		fmt.Fprintln(os.Stderr, "gsm:", err)
 		os.Exit(1)
 	}
 }
@@ -97,7 +97,7 @@ func runUI(envs []config.Env, deps ui.Deps) error {
 	// file.
 	if m, ok := final.(ui.Model); ok {
 		if err := m.Close(); err != nil {
-			fmt.Fprintln(os.Stderr, "gsm-tui: could not clear clipboard:", err)
+			fmt.Fprintln(os.Stderr, "gsm: could not clear clipboard:", err)
 		}
 	}
 	return runErr

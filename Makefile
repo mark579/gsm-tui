@@ -7,7 +7,7 @@
 check: tidy-check lint test e2e
 
 build:
-	go build -o bin/gsm-tui .
+	go build -o bin/gsm .
 
 demo:
 	go run . --demo
