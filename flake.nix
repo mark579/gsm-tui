@@ -9,9 +9,34 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
+      packages = forAllSystems (pkgs: {
+        default = pkgs.buildGoModule {
+          pname = "gsm-tui";
+          version = self.shortRev or "dirty";
+          src = self;
+          # Update when go.sum changes: set to lib.fakeHash, build, paste the "got:" hash.
+          vendorHash = "sha256-2sFH9BexPa2GBY69WUNxR8ZDcxggUX0EaI4rbeXZLzk=";
+          subPackages = [ "." ];
+          ldflags = [ "-s" "-w" ];
+        };
+      });
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.go pkgs.gopls ];
+          packages = with pkgs; [
+            go
+            gopls
+            gotools # goimports
+            golangci-lint
+            gofumpt
+            govulncheck
+            gnumake
+            lefthook
+            actionlint
+          ];
+          shellHook = ''
+            if [ -d .git ]; then lefthook install >/dev/null 2>&1 || true; fi
+          '';
         };
       });
     };
