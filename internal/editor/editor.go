@@ -10,11 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 )
 
 // MemDir is the memory-backed directory used for temp files.
 const MemDir = "/dev/shm"
+
+// prefix starts every temp file name; the creating process's ID follows, so
+// Sweep can tell which files were orphaned.
+const prefix = "gsm-tui-"
 
 // Available reports whether dir can hold temp files.
 func Available(dir string) error {
@@ -35,7 +41,7 @@ func Prepare(dir string, initial []byte) (*Session, error) {
 	if err := Available(dir); err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp(dir, "gsm-tui-*") // CreateTemp uses mode 0600
+	f, err := os.CreateTemp(dir, prefix+strconv.Itoa(os.Getpid())+"-*") // CreateTemp uses mode 0600
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
 	}
@@ -47,6 +53,45 @@ func Prepare(dir string, initial []byte) (*Session, error) {
 		return nil, fmt.Errorf("write temp file: %w", err)
 	}
 	return s, nil
+}
+
+// Sweep removes temp files left in dir by gsm-tui processes that no longer
+// exist, which happens only when one was killed while its editor was open.
+// Files of running processes (including other gsm-tui instances) are kept,
+// and files of other users cannot be removed from a sticky /dev/shm. It
+// returns how many files it removed.
+func Sweep(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), prefix)
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		pidText, _, ok := strings.Cut(rest, "-")
+		pid, err := strconv.Atoi(pidText)
+		if !ok || err != nil || pid <= 0 || alive(pid) {
+			continue
+		}
+		if os.Remove(filepath.Join(dir, e.Name())) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// alive reports whether a process exists. A process we may not signal
+// (another user's) counts as alive.
+func alive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	err = p.Signal(syscall.Signal(0))
+	return err == nil || !errors.Is(err, os.ErrProcessDone)
 }
 
 // Path is the temp file's path.

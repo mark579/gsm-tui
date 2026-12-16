@@ -12,6 +12,7 @@ import (
 
 	"github.com/mark579/gsm-tui/internal/clipboard"
 	"github.com/mark579/gsm-tui/internal/config"
+	"github.com/mark579/gsm-tui/internal/editor"
 	"github.com/mark579/gsm-tui/internal/gsm"
 	"github.com/mark579/gsm-tui/internal/ui"
 )
@@ -42,6 +43,10 @@ func run() error {
 		return err
 	}
 	defer client.Close()
+
+	// A previous run killed while its editor was open leaves its temp file
+	// behind; it can only be removed now.
+	editor.Sweep(editor.MemDir)
 
 	deps := ui.Deps{Client: client, ReadOnly: *readOnly}
 	if tool, err := clipboard.Detect(); err != nil {

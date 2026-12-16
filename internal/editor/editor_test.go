@@ -2,10 +2,49 @@ package editor
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 )
+
+func TestSweepRemovesOnlyOrphans(t *testing.T) {
+	dir := t.TempDir()
+	dead := exec.CommandContext(t.Context(), "true")
+	if err := dead.Run(); err != nil {
+		t.Skip("cannot start a process:", err)
+	}
+	own, err := Prepare(dir, []byte("mine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]bool{ // name → should survive
+		filepath.Base(own.Path()):                            true,
+		"gsm-tui-" + strconv.Itoa(dead.Process.Pid) + "-123": false,
+		"gsm-tui-notapid-123":                                true,
+		"other-file":                                         true,
+	}
+	for name := range files {
+		if name != filepath.Base(own.Path()) {
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n := Sweep(dir); n != 1 {
+		t.Errorf("Sweep removed %d files, want 1", n)
+	}
+	for name, keep := range files {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if exists := err == nil; exists != keep {
+			t.Errorf("%s exists = %v, want %v", name, exists, keep)
+		}
+	}
+	if Sweep(filepath.Join(dir, "missing")) != 0 {
+		t.Error("Sweep of a missing directory removed something")
+	}
+}
 
 func TestPrepareFinishRemovesAndKeepsMode(t *testing.T) {
 	dir := t.TempDir()

@@ -209,7 +209,9 @@ Phase 3 details (decided 2026-12-16):
   edited in place. One trailing newline is stripped (editors add one), and the review
   says so. An unchanged or empty result saves nothing.
 - **Editor safety.** The temp file is in `/dev/shm`, mode 0600, removed when the
-  editor exits, including on error. Without `/dev/shm` (e.g. macOS) Add version is
+  editor exits, including on error. A run killed while its editor is open cannot
+  clean up, so temp file names carry the process ID and the next start removes
+  files whose process no longer exists. Without `/dev/shm` (e.g. macOS) Add version is
   unavailable. Editors can still leak contents through their own files: for
   vi/vim/nvim the tool passes flags that disable swap, undo, backup and
   viminfo/ShaDa. Other editors are not hardened; GUI editors with hot-exit backups
