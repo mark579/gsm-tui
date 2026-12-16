@@ -1,8 +1,11 @@
-// Package ui is the Bubble Tea program: the cross-environment grid.
+// Package ui is the Bubble Tea program: the cross-environment grid and its
+// detail screens.
 package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"time"
 
 	"charm.land/bubbles/v2/help"
@@ -16,7 +19,40 @@ import (
 	"github.com/mark579/gsm-tui/internal/gsm"
 )
 
-const loadTimeout = 2 * time.Minute
+const (
+	loadTimeout  = 2 * time.Minute
+	readTimeout  = 30 * time.Second
+	copyLifetime = 30 * time.Second
+	flashTime    = 4 * time.Second
+)
+
+// Clipboard is what Copy needs from the system clipboard.
+type Clipboard interface {
+	Write(v []byte) error
+	// ClearIf clears the clipboard only if it still holds the value with
+	// this SHA-256.
+	ClearIf(sum [sha256.Size]byte) error
+}
+
+// Deps are the model's collaborators.
+type Deps struct {
+	Client gsm.Client
+	// Clipboard is nil when no clipboard tool is available; ClipboardErr
+	// then says why, and Copy reports it.
+	Clipboard    Clipboard
+	ClipboardErr error
+	Now          func() time.Time
+}
+
+type screen int
+
+const (
+	screenGrid screen = iota
+	screenReveal
+	screenVersions
+	screenCompare
+	screenDiff
+)
 
 // envLoadedMsg carries one environment's list result. gen discards results
 // from before the last refresh.
@@ -26,15 +62,40 @@ type envLoadedMsg struct {
 	err      error
 }
 
+// pendingCopy is a value on the clipboard awaiting clearing. Only its hash is
+// kept.
+type pendingCopy struct {
+	sum     [sha256.Size]byte
+	label   string
+	expires time.Time
+}
+
+type (
+	copyMsg struct {
+		label string
+		sum   [sha256.Size]byte
+		err   error
+	}
+	copyTickMsg    struct{}
+	copyClearedMsg struct{ err error }
+	flashMsg       struct{ until time.Time }
+)
+
+// flash is a short-lived status-line message.
+type flash struct {
+	text  string
+	isErr bool
+	until time.Time
+}
+
 // Model is the root Bubble Tea model.
 type Model struct {
-	client gsm.Client
-	envs   []config.Env
-	now    func() time.Time
+	deps Deps
+	envs []config.Env
 
 	states []envState
 	gen    int
-	rows   []row // all rows; the view shows filterRows(rows, ...)
+	rows   []row // all rows; the grid shows filterRows(rows, ...)
 
 	cursorRow, cursorCol int
 	rowOffset            int // first visible row
@@ -45,21 +106,34 @@ type Model struct {
 	filtering bool
 	gapsOnly  bool
 
+	// Detail screens. seq tags requests so a result arriving after the user
+	// has left (or reopened) a screen is dropped.
+	screen   screen
+	seq      int
+	reveal   *revealState
+	versions *versionsState
+	compare  *compareState
+	diff     *diffState
+
+	copied *pendingCopy
+	flash  flash
+
 	keys    keyMap
 	help    help.Model
 	spinner spinner.Model
 	styles  styles
 }
 
-// New builds the model with every column loading. now is injectable for
-// tests.
-func New(client gsm.Client, envs []config.Env, now func() time.Time) Model {
+// New builds the model with every column loading.
+func New(envs []config.Env, deps Deps) Model {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
 	fi := textinput.New()
 	fi.Prompt = "/"
 	m := Model{
-		client:  client,
+		deps:    deps,
 		envs:    envs,
-		now:     now,
 		filter:  fi,
 		keys:    newKeyMap(),
 		help:    help.New(),
@@ -69,12 +143,23 @@ func New(client gsm.Client, envs []config.Env, now func() time.Time) Model {
 	}
 	m.setStyles(newStyles(false))
 	m.markLoading()
+	m.clamp()
 	return m
 }
 
 // Init starts the loads New marked as pending. It cannot change the model
 // (value receiver), so all state is set up in New.
 func (m Model) Init() tea.Cmd { return tea.Batch(m.loadAll(), m.spinner.Tick) }
+
+// ClearCopied clears the clipboard if it still holds a value this model
+// copied. main calls it after the program exits, so quitting before the
+// countdown ends doesn't leave a secret behind.
+func (m Model) ClearCopied() error {
+	if m.copied == nil || m.deps.Clipboard == nil {
+		return nil
+	}
+	return m.deps.Clipboard.ClearIf(m.copied.sum)
+}
 
 func (m *Model) setStyles(s styles) {
 	m.styles = s
@@ -107,7 +192,7 @@ func (m Model) loadAll() tea.Cmd {
 }
 
 func (m Model) load(idx, gen int) tea.Cmd {
-	client, project := m.client, m.envs[idx].Project
+	client, project := m.deps.Client, m.envs[idx].Project
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 		defer cancel()
@@ -122,7 +207,7 @@ func (m Model) anyLoading() bool {
 			return true
 		}
 	}
-	return false
+	return m.detailLoading()
 }
 
 // Update implements tea.Model.
@@ -159,11 +244,33 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clamp()
 		return m, nil
 
-	case tea.KeyPressMsg:
-		if m.filtering {
-			return m.updateFilter(msg)
+	case copyMsg:
+		return m.copyDone(msg)
+	case copyTickMsg:
+		return m.copyTick()
+	case copyClearedMsg:
+		if msg.err != nil {
+			return m.setFlash("could not clear clipboard: "+msg.err.Error(), true)
 		}
-		return m.updateGrid(msg)
+		return m.setFlash("clipboard cleared", false)
+	case flashMsg:
+		if msg.until.Equal(m.flash.until) {
+			m.flash = flash{}
+		}
+		return m, nil
+
+	case revealMsg, versionsMsg, compareMsg, diffMsg:
+		return m.detailResult(msg), nil
+
+	case tea.KeyPressMsg:
+		switch {
+		case m.screen != screenGrid:
+			return m.updateDetail(msg)
+		case m.filtering:
+			return m.updateFilter(msg)
+		default:
+			return m.updateGrid(msg)
+		}
 	}
 	return m, nil
 }
@@ -186,6 +293,7 @@ func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.filter, cmd = m.filter.Update(msg)
 	m.cursorRow, m.rowOffset = 0, 0
+	m.clamp()
 	return m, cmd
 }
 
@@ -230,6 +338,16 @@ func (m Model) updateGrid(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		cmd := m.reload()
 		m.clamp()
 		return m, cmd
+	case key.Matches(msg, k.Versions):
+		return m.openVersions()
+	case key.Matches(msg, k.Reveal):
+		return m.openReveal()
+	case key.Matches(msg, k.Copy):
+		return m.startCopy()
+	case key.Matches(msg, k.Compare):
+		return m.openCompare()
+	case key.Matches(msg, k.Diff):
+		return m.openDiff()
 	}
 	m.clamp()
 	return m, nil
@@ -237,8 +355,19 @@ func (m Model) updateGrid(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) visibleRows() []row { return filterRows(m.rows, m.filter.Value(), m.gapsOnly) }
 
-// clamp keeps the cursor on a real cell and scrolls rows and columns so it
-// stays visible.
+// selected returns the selected row and cell, or ok=false when no row is
+// visible.
+func (m Model) selected() (r row, c cell, ok bool) {
+	rows := m.visibleRows()
+	if len(rows) == 0 {
+		return row{}, cell{}, false
+	}
+	r = rows[m.cursorRow]
+	return r, r.cells[m.cursorCol], true
+}
+
+// clamp keeps the cursor on a real cell, scrolls rows and columns so it
+// stays visible, and enables only the keys that apply.
 func (m *Model) clamp() {
 	n := len(m.visibleRows())
 	m.cursorRow = max(0, min(m.cursorRow, n-1))
@@ -259,4 +388,82 @@ func (m *Model) clamp() {
 	multi := len(m.envs) > 1
 	m.keys.Left.SetEnabled(multi)
 	m.keys.Right.SetEnabled(multi)
+
+	r, c, ok := m.selected()
+	present := 0
+	for _, rc := range r.cells {
+		if rc.kind == cellPresent {
+			present++
+		}
+	}
+	m.keys.Versions.SetEnabled(ok && (c.kind == cellPresent || c.kind == cellNoEnabled))
+	m.keys.Reveal.SetEnabled(ok && c.kind == cellPresent)
+	m.keys.Copy.SetEnabled(ok && c.kind == cellPresent)
+	m.keys.Compare.SetEnabled(present >= 2)
+	m.keys.Diff.SetEnabled(present >= 1)
+}
+
+// setFlash shows a short-lived status message.
+func (m Model) setFlash(text string, isErr bool) (tea.Model, tea.Cmd) {
+	until := m.deps.Now().Add(flashTime)
+	m.flash = flash{text: text, isErr: isErr, until: until}
+	return m, tea.Tick(flashTime, func(time.Time) tea.Msg { return flashMsg{until: until} })
+}
+
+// startCopy reads the selected cell's version and puts it on the clipboard.
+// The value stays inside the command: only its hash comes back.
+func (m Model) startCopy() (tea.Model, tea.Cmd) {
+	if m.deps.Clipboard == nil {
+		reason := "no clipboard"
+		if m.deps.ClipboardErr != nil {
+			reason = m.deps.ClipboardErr.Error()
+		}
+		return m.setFlash("copy unavailable: "+reason, true)
+	}
+	r, c, _ := m.selected()
+	env := m.envs[m.cursorCol]
+	label := fmt.Sprintf("%s (%s v%d)", r.name, env.Name, c.version.Number)
+	client, clip := m.deps.Client, m.deps.Clipboard
+	project, name, version := env.Project, r.name, c.version.Number
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+		defer cancel()
+		v, err := client.Access(ctx, project, name, version)
+		if err != nil {
+			return copyMsg{label: label, err: err}
+		}
+		defer clear(v)
+		if err := clip.Write(v); err != nil {
+			return copyMsg{label: label, err: err}
+		}
+		return copyMsg{label: label, sum: sha256.Sum256(v)}
+	}
+}
+
+func (m Model) copyDone(msg copyMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		return m.setFlash("copy failed: "+msg.err.Error(), true)
+	}
+	restart := m.copied == nil // a tick loop is already running otherwise
+	m.copied = &pendingCopy{sum: msg.sum, label: msg.label, expires: m.deps.Now().Add(copyLifetime)}
+	if !restart {
+		return m, nil
+	}
+	return m, copyTick()
+}
+
+func copyTick() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return copyTickMsg{} })
+}
+
+func (m Model) copyTick() (tea.Model, tea.Cmd) {
+	if m.copied == nil {
+		return m, nil
+	}
+	if m.deps.Now().Before(m.copied.expires) {
+		return m, copyTick()
+	}
+	sum, clip := m.copied.sum, m.deps.Clipboard
+	m.copied = nil
+	return m, func() tea.Msg { return copyClearedMsg{err: clip.ClearIf(sum)} }
 }

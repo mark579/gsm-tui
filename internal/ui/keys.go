@@ -3,6 +3,8 @@ package ui
 import "charm.land/bubbles/v2/key"
 
 // keyMap is the single source for key handling, footer hints and full help.
+// Bindings that don't apply to the selected cell are disabled, which hides
+// them from the hints and stops them matching.
 type keyMap struct {
 	Up, Down, Left, Right key.Binding
 	Top, Bottom           key.Binding
@@ -10,8 +12,14 @@ type keyMap struct {
 	Filter, Clear, Gaps   key.Binding
 	Refresh, Help, Quit   key.Binding
 
+	// Actions on the selected cell or row.
+	Versions, Reveal, Copy, Compare, Diff key.Binding
+
 	// Filter-input mode.
 	Apply, Cancel key.Binding
+
+	// Detail screens.
+	Back, Show key.Binding
 }
 
 func newKeyMap() keyMap {
@@ -30,22 +38,33 @@ func newKeyMap() keyMap {
 		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
 		Help:     key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
 		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+		Versions: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "versions")),
+		Reveal:   key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "reveal")),
+		Copy:     key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy")),
+		Compare:  key.NewBinding(key.WithKeys("="), key.WithHelp("=", "compare")),
+		Diff:     key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "diff keys")),
 		Apply:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "apply")),
 		Cancel:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
+		Back:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
+		Show:     key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "show/hide")),
 	}
 }
 
 // moveHint stands in for the four arrow bindings in the one-line footer.
 var moveHint = key.NewBinding(key.WithKeys("up", "down", "left", "right"), key.WithHelp("↑↓←→", "move"))
 
+// scrollHint stands in for up/down on detail screens.
+var scrollHint = key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "scroll"))
+
 func (k keyMap) gridShortHelp() []key.Binding {
-	return []key.Binding{moveHint, k.Filter, k.Gaps, k.Clear, k.Refresh, k.Help, k.Quit}
+	return []key.Binding{moveHint, k.Versions, k.Reveal, k.Copy, k.Compare, k.Diff, k.Filter, k.Clear, k.Help, k.Quit}
 }
 
 func (k keyMap) gridFullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Left, k.Right},
 		{k.Top, k.Bottom, k.PageUp, k.PageDown},
+		{k.Versions, k.Reveal, k.Copy, k.Compare, k.Diff},
 		{k.Filter, k.Gaps, k.Clear},
 		{k.Refresh, k.Help, k.Quit},
 	}

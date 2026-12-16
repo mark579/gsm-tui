@@ -7,10 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mark579/gsm-tui/internal/clipboard"
 	"github.com/mark579/gsm-tui/internal/config"
 	"github.com/mark579/gsm-tui/internal/gsm"
 	"github.com/mark579/gsm-tui/internal/ui"
@@ -42,6 +42,20 @@ func run() error {
 	}
 	defer client.Close()
 
-	_, err = tea.NewProgram(ui.New(client, cfg.Envs, time.Now)).Run()
-	return err
+	deps := ui.Deps{Client: client}
+	if tool, err := clipboard.Detect(); err != nil {
+		deps.ClipboardErr = err
+	} else {
+		deps.Clipboard = tool
+	}
+
+	final, runErr := tea.NewProgram(ui.New(cfg.Envs, deps)).Run()
+	// Quitting before the copy countdown ends must not leave a secret on the
+	// clipboard.
+	if m, ok := final.(ui.Model); ok {
+		if err := m.ClearCopied(); err != nil {
+			fmt.Fprintln(os.Stderr, "gsm-tui: could not clear clipboard:", err)
+		}
+	}
+	return runErr
 }

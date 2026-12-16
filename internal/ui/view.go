@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -59,6 +60,9 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) render() string {
+	if m.screen != screenGrid {
+		return m.renderDetail()
+	}
 	l := m.layout()
 	rows := m.visibleRows()
 	first, last := m.colOffset, min(m.colOffset+l.fit, len(m.envs))
@@ -195,7 +199,7 @@ func (m Model) cellView(c cell, w int, selected bool) string {
 	switch c.kind {
 	case cellPresent:
 		ver := fmt.Sprintf("v%d", c.version.Number)
-		ago := age(m.now().Sub(c.version.Created))
+		ago := age(m.deps.Now().Sub(c.version.Created))
 		gap := strings.Repeat(" ", max(1, w-lipgloss.Width(ver)-lipgloss.Width(ago)))
 		if selected {
 			return m.styles.selected.Render(ver + gap + ago)
@@ -240,8 +244,27 @@ func (m Model) statusLine(rows []row) string {
 		}
 		left = m.styles.dim.Render(ctx)
 	}
-	room := m.width - 2 - lipgloss.Width(pos) - 1
-	return " " + spread(truncate(left, room), pos, m.width-2)
+	return m.statusFrame(left, pos)
+}
+
+// statusFrame lays out the status line. A short-lived message takes
+// precedence over the copy countdown, which takes precedence over context.
+func (m Model) statusFrame(context, right string) string {
+	left := context
+	now := m.deps.Now()
+	switch {
+	case m.flash.text != "" && now.Before(m.flash.until):
+		if m.flash.isErr {
+			left = m.styles.err.Render("✗ " + m.flash.text)
+		} else {
+			left = m.styles.bold.Render("✓ " + m.flash.text)
+		}
+	case m.copied != nil:
+		secs := max(0, int(m.copied.expires.Sub(now).Round(time.Second)/time.Second))
+		left = m.styles.bold.Render("✓ copied "+m.copied.label) + m.styles.dim.Render(fmt.Sprintf(" · clipboard clears in %ds", secs))
+	}
+	room := m.width - 2 - lipgloss.Width(right) - 1
+	return " " + spread(truncate(left, room), right, m.width-2)
 }
 
 // footer is the key help: one line of hints that apply now, or the full help

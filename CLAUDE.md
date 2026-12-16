@@ -25,7 +25,13 @@ globally, never add `tool` directives to go.mod. When go.sum changes, update
   `GCP` real implementation, `Fake` in-memory implementation. Every new `Client`
   method needs both, plus tests. The interface lives here, next to the shared fake,
   on purpose.
-- `internal/ui`: Bubble Tea v2 model. Depends on `gsm.Client`, never on `*gsm.GCP`.
+- `internal/values`: pure logic over secret values (display sanitising, equality
+  grouping, dotenv/JSON keys). Its errors never quote input.
+- `internal/clipboard`: platform clipboard tools; values go over stdin, never argv.
+- `internal/ui`: Bubble Tea v2 model. Depends on `gsm.Client` and the `ui.Clipboard`
+  interface, never on concrete implementations. Only the Reveal screen keeps a value
+  in the model (zeroed on close); other value reads happen inside the `tea.Cmd` and
+  return only results (hashes, groups, key names).
 
 ## Go conventions
 
