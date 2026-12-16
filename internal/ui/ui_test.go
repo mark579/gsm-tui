@@ -62,12 +62,13 @@ type fakeClip struct {
 
 func (c *fakeClip) Write(v []byte) error { c.board = append([]byte(nil), v...); return nil }
 
-func (c *fakeClip) ClearIf(sum [sha256.Size]byte) error {
+func (c *fakeClip) ClearIf(sum [sha256.Size]byte) (bool, error) {
 	c.clearIfs = append(c.clearIfs, sum)
 	if sha256.Sum256(c.board) == sum {
 		c.board = nil
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 type clock struct{ t time.Time }
@@ -151,18 +152,18 @@ func (h *harness) text() string { return ansi.Strip(h.m.render()) }
 
 func mustContain(t *testing.T, out string, wants ...string) {
 	t.Helper()
-	for _, w := range wants {
+	for i, w := range wants {
 		if !strings.Contains(out, w) {
-			t.Errorf("screen missing %q:\n%s", w, out)
+			t.Errorf("screen missing expected item %d", i+1)
 		}
 	}
 }
 
 func mustNotContain(t *testing.T, out string, nots ...string) {
 	t.Helper()
-	for _, n := range nots {
+	for i, n := range nots {
 		if strings.Contains(out, n) {
-			t.Errorf("screen must not contain %q:\n%s", n, out)
+			t.Errorf("screen showed excluded item %d", i+1)
 		}
 	}
 }
@@ -198,7 +199,7 @@ func TestScreenShowsCellsTitleAndStatus(t *testing.T) {
 	out := loaded(t, fixture()).text()
 	mustContain(t, out, "missing", "disabled", "4 secrets · 2 with gaps", "dev · p-dev", "1/4", "prod *")
 	if !regexp.MustCompile(`v4\s+12d`).MatchString(out) {
-		t.Errorf("no version/age cell:\n%s", out)
+		t.Error("no version/age cell")
 	}
 	if got := strings.Count(out, "●"); got != 2 {
 		t.Errorf("gap markers = %d, want 2", got)
@@ -212,10 +213,10 @@ func TestFailedProjectOnlyAffectsItsColumn(t *testing.T) {
 	out := h.text()
 	mustContain(t, out, "prod * ✗ denied")
 	if !regexp.MustCompile(`v4\s+12d`).MatchString(out) {
-		t.Errorf("other columns did not render:\n%s", out)
+		t.Error("other columns did not render")
 	}
 	h.press(keys("ll")...)
-	mustContain(t, h.text(), "✗ prod (p-prd):", "secretmanager.secrets.list denied")
+	mustContain(t, h.text(), "✗ prod (p-prd): denied")
 	for _, r := range h.m.rows {
 		if r.name == "sftp-host-key" && r.flagged {
 			t.Errorf("unknown cells must not flag a row")
@@ -226,7 +227,7 @@ func TestFailedProjectOnlyAffectsItsColumn(t *testing.T) {
 func TestPerSecretErrorShowsInCellAndStatus(t *testing.T) {
 	f := fixture()
 	f.FailSecret("p-dev", "api-key", status.Error(codes.PermissionDenied, "no access"))
-	mustContain(t, loaded(t, f).text(), "✗ denied", "✗ api-key in dev:", "no access")
+	mustContain(t, loaded(t, f).text(), "✗ denied", "✗ api-key in dev: denied")
 }
 
 func TestStaleLoadIgnoredAfterRefresh(t *testing.T) {
@@ -292,7 +293,7 @@ func TestNarrowTerminalScrollsColumnsAndKeepsName(t *testing.T) {
 	mustNotContain(t, out, "›")
 	for line := range strings.SplitSeq(out, "\n") {
 		if w := ansi.StringWidth(line); w > 50 {
-			t.Errorf("line wider than terminal (%d): %q", w, line)
+			t.Errorf("line wider than terminal (%d)", w)
 		}
 	}
 }
@@ -361,7 +362,7 @@ func TestRevealMaskedUntilAskedAndZeroedOnClose(t *testing.T) {
 		t.Fatal("reveal still open")
 	}
 	if strings.Trim(string(held), "\x00") != "" {
-		t.Errorf("value not zeroed on close: %q", held)
+		t.Error("value not zeroed on close")
 	}
 	mustNotContain(t, h.text(), "val-staging")
 }
@@ -374,7 +375,7 @@ func TestRevealResultAfterLeavingIsZeroed(t *testing.T) {
 	h.press(esc)
 	h.m = update(h.m, late)
 	if strings.Trim(string(late.value), "\x00") != "" {
-		t.Errorf("late value not zeroed: %q", late.value)
+		t.Error("late value not zeroed")
 	}
 	if h.m.screen != screenGrid {
 		t.Error("late result reopened the reveal")
@@ -400,7 +401,7 @@ func TestVersions(t *testing.T) {
 	out := h.text()
 	mustContain(t, out, "gsm-tui › bot-secret › dev › versions", "dev · p-dev · 7 versions")
 	if !regexp.MustCompile(`v7\s+enabled .*latest`).MatchString(out) || !regexp.MustCompile(`v6\s+disabled`).MatchString(out) {
-		t.Errorf("versions not listed:\n%s", out)
+		t.Error("versions not listed")
 	}
 	h.press(down, down)
 	if h.m.versions.cursor != 2 {
@@ -416,7 +417,7 @@ func TestCompareValues(t *testing.T) {
 	h := loaded(t, fixture()).to("api-key", 0).act(keys("=")[0])
 	out := h.text()
 	if !regexp.MustCompile(`dev, prod\s+value A`).MatchString(out) || !regexp.MustCompile(`staging\s+value B`).MatchString(out) {
-		t.Errorf("groups wrong:\n%s", out)
+		t.Error("groups wrong")
 	}
 	mustContain(t, out, "2 different values across 3 environments", "never shown")
 	mustNotContain(t, out, "val-shared", "val-staging")
@@ -429,7 +430,7 @@ func TestDiffKeys(t *testing.T) {
 	h := loaded(t, fixture()).to("config-env", 0).act(keys("d")[0])
 	out := h.text()
 	if !regexp.MustCompile(`●\s+B\s+✓\s+missing\s+✓`).MatchString(out) {
-		t.Errorf("missing key not flagged:\n%s", out)
+		t.Error("missing key not flagged")
 	}
 	mustContain(t, out, "2 keys · 1 missing somewhere")
 	mustNotContain(t, out, "=1", "=2")
@@ -441,7 +442,7 @@ func TestDiffKeys(t *testing.T) {
 func TestCopyCountsDownAndClears(t *testing.T) {
 	h := loaded(t, fixture()).to("api-key", 1).act(keys("c")[0])
 	if string(h.clip.board) != "val-staging" {
-		t.Fatalf("clipboard = %q", h.clip.board)
+		t.Fatal("clipboard mismatch")
 	}
 	mustContain(t, h.text(), "✓ copied api-key (staging v4) · clipboard clears in 30s")
 
@@ -453,7 +454,7 @@ func TestCopyCountsDownAndClears(t *testing.T) {
 	next, cmd := h.m.Update(copyTickMsg{})
 	h.m = update(next.(Model), cmd())
 	if h.clip.board != nil || h.m.copied != nil {
-		t.Fatalf("not cleared: board %q", h.clip.board)
+		t.Fatal("clipboard not cleared")
 	}
 	mustContain(t, h.text(), "✓ clipboard cleared")
 }
@@ -464,7 +465,7 @@ func TestClearCopiedOnExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(h.clip.clearIfs) != 1 || h.clip.clearIfs[0] != sha256.Sum256([]byte("val-shared")) || h.clip.board != nil {
-		t.Errorf("exit did not clear our copy: %v, board %q", h.clip.clearIfs, h.clip.board)
+		t.Error("exit did not clear our copy")
 	}
 }
 

@@ -9,9 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// Only the controlled demo needs a clipboard. Model a single synthetic copy
+// Only the controlled demo needs a clipboard. Track synthetic copies
 // in the helper without saving clipboard contents or invoking desktop tools.
 func installClipboard(t *testing.T, dir string) {
 	t.Helper()
@@ -21,13 +22,24 @@ case "$3" in
     -in)
         value=$(cat)
         case "$value" in
-            demo-current-dev) : > "$HOME/copied" ;;
+            demo-current-dev|demo-current-staging)
+                : > "$HOME/writing"
+                if test -f "$HOME/delay"; then sleep 1; fi
+                case "$value" in
+                    demo-current-dev) : > "$HOME/dev" ;;
+                    demo-current-staging) : > "$HOME/staging" ;;
+                esac ;;
             "") : > "$HOME/cleared" ;;
             *) exit 1 ;;
         esac ;;
     -out)
-        test -f "$HOME/copied"
-        printf '%s' demo-current-dev ;;
+        if test -f "$HOME/unreadable"; then
+            printf demo-current-dev >&2
+            exit 1
+        elif test -f "$HOME/changed"; then printf newer
+        elif test -f "$HOME/staging"; then printf demo-current-staging
+        elif test -f "$HOME/dev"; then printf demo-current-dev
+        else exit 1; fi ;;
     *) exit 1 ;;
 esac
 `
@@ -90,5 +102,83 @@ func TestOfflineObserver(t *testing.T) {
 	}
 	if !attemptedIP(t, path) {
 		t.Fatal("observer missed the control socket")
+	}
+}
+
+func (p terminal) mark(name string) {
+	p.t.Helper()
+	if err := os.WriteFile(filepath.Join(p.dir, name), nil, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p terminal) marked(name string) bool {
+	p.t.Helper()
+	_, err := os.Stat(filepath.Join(p.dir, name))
+	if err != nil && !os.IsNotExist(err) {
+		p.t.Fatal(err)
+	}
+	return err == nil
+}
+
+func testClipboard(t *testing.T, bin string) {
+	t.Helper()
+	t.Run("clipboard unavailable", func(t *testing.T) {
+		p := startDemo(t, bin, false)
+		p.keys("c")
+		p.wait("copy unavailable")
+		p.quit()
+	})
+	t.Run("consecutive copies and quit", func(t *testing.T) {
+		p := start(t, bin)
+		p.keys("c")
+		p.wait("copied api-key (dev v2)")
+		p.keys("l", "c")
+		p.wait("copied api-key (staging v2)")
+		p.quit()
+		if !p.marked("dev") || !p.marked("staging") || !p.marked("cleared") {
+			t.Fatal("latest copy not cleared at exit")
+		}
+	})
+	t.Run("quit during clipboard write", func(t *testing.T) {
+		p := start(t, bin)
+		p.mark("delay")
+		p.keys("c")
+		for deadline := time.Now().Add(3 * time.Second); !p.marked("writing"); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("clipboard helper did not start")
+			}
+		}
+		p.quit()
+		if !p.marked("cleared") {
+			t.Fatal("delayed write was not cleared on exit")
+		}
+	})
+	for _, tc := range []struct {
+		mode, want string
+		cleared    bool
+	}{
+		{"unchanged", "clipboard cleared", true},
+		{"changed", "clipboard changed, left untouched", false},
+		{"unreadable", "clipboard cleanup unverified", false},
+	} {
+		t.Run("clipboard expiry "+tc.mode, func(t *testing.T) {
+			t.Parallel()
+			p := start(t, bin)
+			p.keys("c")
+			p.wait("clipboard clears")
+			p.mark(tc.mode)
+			screen := p.waitFor(40*time.Second, 200*time.Millisecond, tc.want)
+			if strings.Contains(screen, "demo-current-dev") {
+				t.Fatal("clipboard value in expiry status")
+			}
+			if p.marked("cleared") != tc.cleared {
+				t.Fatal("unexpected cleanup at expiry")
+			}
+			p.quit()
+			if p.marked("cleared") != tc.cleared {
+				t.Fatal("unexpected cleanup at exit")
+			}
+		})
 	}
 }

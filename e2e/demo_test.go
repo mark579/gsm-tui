@@ -16,9 +16,10 @@ import (
 )
 
 type terminal struct {
-	t      *testing.T
-	dir    string
-	socket string
+	t         *testing.T
+	dir       string
+	socket    string
+	clipboard bool
 }
 
 func (p terminal) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -28,7 +29,7 @@ func (p terminal) command(ctx context.Context, args ...string) *exec.Cmd {
 		"PATH=" + p.dir + ":" + os.Getenv("PATH"), "HOME=" + p.dir, "SHELL=/bin/sh", "LANG=C.UTF-8", "TZ=UTC",
 		"VISUAL=/bin/sh " + filepath.Join(p.dir, "edit"), "GOOGLE_APPLICATION_CREDENTIALS=" + filepath.Join(p.dir, "missing.json"),
 	}
-	if os.Getenv("GSM_OFFLINE_BIN") != "" {
+	if p.clipboard {
 		cmd.Env = append(cmd.Env, "DISPLAY=:demo")
 	}
 	return cmd
@@ -40,7 +41,7 @@ func (p terminal) run(args ...string) string {
 	defer cancel()
 	out, err := p.command(ctx, args...).CombinedOutput()
 	if err != nil {
-		p.t.Fatalf("tmux %s: %v: %s", args[0], err, out)
+		p.t.Fatalf("tmux %s: %v", args[0], err)
 	}
 	return string(out)
 }
@@ -54,7 +55,12 @@ func (p terminal) keys(keys ...string) {
 // the screen and expected values out of failure logs.
 func (p terminal) wait(wants ...string) string {
 	p.t.Helper()
-	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
+	return p.waitFor(8*time.Second, 30*time.Millisecond, wants...)
+}
+
+func (p terminal) waitFor(timeout, interval time.Duration, wants ...string) string {
+	p.t.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(interval) {
 		screen := strings.Join(strings.Fields(p.run("capture-pane", "-p")), " ")
 		ok := true
 		for _, want := range wants {
@@ -73,6 +79,11 @@ func (p terminal) wait(wants ...string) string {
 
 func start(t *testing.T, bin string, flags ...string) terminal {
 	t.Helper()
+	return startDemo(t, bin, os.Getenv("GSM_OFFLINE_BIN") != "", flags...)
+}
+
+func startDemo(t *testing.T, bin string, clipboard bool, flags ...string) terminal {
+	t.Helper()
 	// Unix socket paths are short. CI's TMPDIR plus the subtest name can
 	// exceed the limit before tmux even starts.
 	dir, err := os.MkdirTemp("/tmp", "gsm-e2e-")
@@ -84,7 +95,7 @@ func start(t *testing.T, bin string, flags ...string) terminal {
 			t.Error(err)
 		}
 	})
-	p := terminal{t: t, dir: dir, socket: filepath.Join(dir, "tmux.sock")}
+	p := terminal{t: t, clipboard: clipboard, dir: dir, socket: filepath.Join(dir, "tmux.sock")}
 	const script = `set -eu
 printf '%s' "$1" > "$HOME/edited-path"
 printf 'edited-in-demo\n' > "$1"
@@ -99,7 +110,14 @@ printf 'edited-in-demo\n' > "$1"
 	})
 	args := []string{"new-session", "-d", "-x", "120", "-y", "30"}
 	if os.Getenv("GSM_OFFLINE_BIN") != "" {
-		installClipboard(t, dir)
+		if clipboard {
+			installClipboard(t, dir)
+		}
+		// Keep stdout attached to the terminal. Check stderr in memory, including
+		// helper failures on exit, without saving diagnostics or printing values.
+		const diagnostics = `exec 3>&1
+"$@" 2>&1 >&3 | awk '/demo-current-|demo-old-|demo-mail|edited-in-demo|demo-shared/ { leaked=1 } END { exit leaked }'`
+		args = append(args, "bash", "-o", "pipefail", "-c", diagnostics, "demo")
 		args = append(args, traceArgs(filepath.Join(dir, "sockets"))...)
 	}
 	args = append(args, bin, "--demo")
@@ -131,15 +149,7 @@ func TestDemo(t *testing.T) {
 			t.Fatalf("build: %v: %s", err, out)
 		}
 	} else {
-		t.Run("isolated clipboard", func(t *testing.T) {
-			p := start(t, bin)
-			p.keys("c")
-			p.wait("clipboard clears")
-			p.quit()
-			if _, err := os.Stat(filepath.Join(p.dir, "cleared")); err != nil {
-				t.Fatal("demo clipboard was not cleared")
-			}
-		})
+		testClipboard(t, bin)
 	}
 
 	t.Run("compare and diff", func(t *testing.T) {

@@ -14,4 +14,4 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 else
     set -- unshare --user --map-root-user --net
 fi
-"$@" "$(command -v env)" PATH="$PATH" GSM_OFFLINE_BIN="$dir/gsm-tui" "$dir/demo.test" -test.v -test.timeout=90s
+"$@" "$(command -v env)" PATH="$PATH" GSM_OFFLINE_BIN="$dir/gsm-tui" "$dir/demo.test" -test.v -test.parallel=3 -test.timeout=90s

@@ -47,7 +47,7 @@ func (h *harness) edit(t *testing.T, want, typed string, editorErr error) *harne
 	h.act(keys("a")[0])
 	st := h.m.edit
 	if st == nil || st.session == nil {
-		t.Fatalf("editor not started; screen:\n%s", h.text())
+		t.Fatal("editor not started")
 	}
 	path := st.session.Path()
 	got, err := os.ReadFile(path)
@@ -55,7 +55,7 @@ func (h *harness) edit(t *testing.T, want, typed string, editorErr error) *harne
 		t.Fatal(err)
 	}
 	if string(got) != want {
-		t.Errorf("temp file starts as %q, want %q", got, want)
+		t.Error("unexpected editor prefill")
 	}
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
 		t.Errorf("temp file mode = %v, want 0600", info.Mode().Perm())
@@ -94,7 +94,7 @@ func TestAddVersion(t *testing.T) {
 	h, f := writable(t)
 	h.to("api-key", 0).edit(t, "val-shared", "val-new\n", nil)
 	if h.m.screen != screenReview {
-		t.Fatalf("no review:\n%s", h.text())
+		t.Fatal("no review")
 	}
 	out := h.text()
 	mustContain(t, out, "gsm-tui › api-key › dev › review", "Add version", "p-dev",
@@ -108,7 +108,7 @@ func TestAddVersion(t *testing.T) {
 		t.Fatal("enter on Cancel did not cancel")
 	}
 	if strings.Trim(string(held), "\x00") != "" {
-		t.Errorf("payload not zeroed on cancel: %q", held)
+		t.Error("payload not zeroed on cancel")
 	}
 	if _, err := f.Access(context.Background(), "p-dev", "api-key", 5); err == nil {
 		t.Fatal("cancel wrote a version")
@@ -116,7 +116,7 @@ func TestAddVersion(t *testing.T) {
 
 	h.edit(t, "val-shared", "val-new\n", nil).press(tab).act(enter)
 	if got := access(t, f, "p-dev", "api-key", 5); got != "val-new" {
-		t.Errorf("v5 = %q, want the edited value without its newline", got)
+		t.Error("v5 should contain the edited value without its newline")
 	}
 	if h.m.screen != screenGrid || h.m.review != nil {
 		t.Error("did not return to the grid after the write")
@@ -139,7 +139,7 @@ func TestAddVersionSavesNothingWhenUnchangedOrEmpty(t *testing.T) {
 			h, _ := writable(t)
 			h.to("api-key", 0).edit(t, "val-shared", tc.typed, nil)
 			if h.m.screen != screenGrid {
-				t.Fatalf("review opened:\n%s", h.text())
+				t.Fatal("review opened")
 			}
 			mustContain(t, h.text(), tc.want)
 		})
@@ -199,7 +199,7 @@ func TestProtectedWriteNeedsTypedName(t *testing.T) {
 	}
 	h.press(keys("y")...).act(enter)
 	if got := access(t, f, "p-prd", "api-key", 5); got != "val-prod" {
-		t.Errorf("prod v5 = %q", got)
+		t.Error("prod v5 mismatch")
 	}
 	mustContain(t, h.text(), "✓ added api-key v5 in prod")
 }
@@ -217,7 +217,7 @@ func TestPromoteCreatesMissingSecret(t *testing.T) {
 	mustContain(t, h.text(), "Promote", "from", "dev v1 (p-dev)", "create the secret, then add v1")
 	h.press(keys("sftp-host-key")...).press(tab).act(enter)
 	if got := access(t, f, "p-prd", "sftp-host-key", 1); got != "k1" {
-		t.Errorf("prod v1 = %q, want dev's value", got)
+		t.Error("prod v1 should contain dev's value")
 	}
 	mustContain(t, h.text(), "✓ created sftp-host-key in prod as v1 from dev v1")
 }
@@ -226,7 +226,7 @@ func TestPromoteAddsVersion(t *testing.T) {
 	h, f := writable(t)
 	h.to("api-key", 1).press(keys("p")...).press(enter).press(tab).act(enter) // staging → dev
 	if got := access(t, f, "p-dev", "api-key", 5); got != "val-staging" {
-		t.Errorf("dev v5 = %q", got)
+		t.Error("dev v5 mismatch")
 	}
 	mustContain(t, h.text(), "✓ promoted api-key staging v4 → dev v5")
 }
@@ -263,7 +263,7 @@ func TestRollBack(t *testing.T) {
 	mustContain(t, h.text(), "Roll back", "add a copy of v1 as the new latest")
 	h.press(tab).act(enter)
 	if got := access(t, f, "p-dev", "multi", 3); got != "m1" {
-		t.Errorf("v3 = %q, want a copy of v1", got)
+		t.Error("v3 should contain a copy of v1")
 	}
 	if h.m.screen != screenVersions || !h.m.versions.loading {
 		t.Error("did not return to a reloading versions screen")
@@ -301,11 +301,11 @@ func TestWriteFailureStaysOnReview(t *testing.T) {
 	if h.m.screen != screenReview || h.m.review.busy {
 		t.Fatal("left the review after a failed write")
 	}
-	mustContain(t, h.text(), "✗ rpc error: code = PermissionDenied desc = secretmanager.versions.add denied")
+	mustContain(t, h.text(), "✗ write failed: denied")
 	held := h.m.review.payload
 	h.press(esc)
 	if strings.Trim(string(held), "\x00") != "" {
-		t.Errorf("payload not zeroed: %q", held)
+		t.Error("payload not zeroed")
 	}
 }
 
@@ -381,7 +381,7 @@ func TestDisableNewestAndRestoreOlderVersion(t *testing.T) {
 	mustNotContain(t, h.text(), "will fail")
 	h.press(esc).press(keys("b")...).press(tab).act(enter)
 	if got := access(t, f, "p-dev", "api-key", 3); got != "first" {
-		t.Fatalf("restored %q", got)
+		t.Fatal("rollback restored unexpected value")
 	}
 }
 
@@ -428,9 +428,9 @@ func TestWriteStatusTakesPriorityOverCopy(t *testing.T) {
 	h.m = next.(Model)
 	mustContain(t, h.text(), "writing…")
 	h.m = update(h.m, cmd().(tea.BatchMsg)[0]())
-	mustContain(t, h.text(), "PermissionDenied")
+	mustContain(t, h.text(), "write failed: denied")
 	h.m.flash = flash{text: "prior message", until: now.Add(time.Second)}
-	mustContain(t, h.text(), "PermissionDenied")
+	mustContain(t, h.text(), "write failed: denied")
 	h.press(esc)
 	mustContain(t, h.text(), "prior message")
 }

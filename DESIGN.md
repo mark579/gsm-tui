@@ -198,11 +198,13 @@ Phase 2 details (decided 2026-12-15):
   cannot inject terminal escape sequences; non-UTF-8 values show as
   "binary, N bytes" and are never displayed.
 - **Copy** uses the platform clipboard tool: `wl-copy --sensitive` on Wayland
-  (clipboard managers skip it), `xclip`/`xsel` on X11, `pbcopy` on macOS. If none is
+  (a hint to clipboard managers), `xclip`/`xsel` on X11, `pbcopy` on macOS. If none is
   found, Copy is disabled and says what to install. OSC 52 (terminal clipboard over
   SSH) is not in v1. The status line counts down; at 30 seconds, or on quit if
-  sooner, the clipboard is cleared, but only if it still holds the copied value
-  (compared by hash; the app does not keep the value after copying).
+  sooner, the app attempts to clear the clipboard if its hash still matches.
+  Writes and cleanup run serially. The UI distinguishes cleared, changed and
+  unverified outcomes. The helper cannot atomically compare and clear or remove
+  history and synchronized copies. Forced termination can interrupt cleanup.
 - **Compare values** groups environments by equal values ("dev, staging: same";
   "prod: different") using hashes held in memory. Never shows values or hashes.
 - **Diff keys** parses each environment's value as a JSON object (top-level keys) or
