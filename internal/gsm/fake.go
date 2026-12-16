@@ -38,7 +38,9 @@ func (f *Fake) FailProject(project string, err error) {
 	f.errs[project] = err
 }
 
-func (f *Fake) ListSecrets(ctx context.Context, project string) ([]Secret, error) {
+// ListSecrets implements Client. It returns a copy, so callers can't change
+// the fake's state.
+func (f *Fake) ListSecrets(_ context.Context, project string) ([]Secret, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.errs[project]; err != nil {

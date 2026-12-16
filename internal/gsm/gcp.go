@@ -33,6 +33,9 @@ func NewGCP(ctx context.Context) (*GCP, error) {
 // Close releases the underlying connection.
 func (g *GCP) Close() error { return g.c.Close() }
 
+// ListSecrets implements Client. The secret list does not carry versions, so
+// it makes one version-list call per secret, at most versionListConcurrency
+// at a time.
 func (g *GCP) ListSecrets(ctx context.Context, project string) ([]Secret, error) {
 	var secrets []Secret
 	it := g.c.ListSecrets(ctx, &secretmanagerpb.ListSecretsRequest{Parent: "projects/" + project})
@@ -42,13 +45,12 @@ func (g *GCP) ListSecrets(ctx context.Context, project string) ([]Secret, error)
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list secrets in %s: %w", project, err)
 		}
 		secrets = append(secrets, Secret{Name: path.Base(s.GetName())})
 	}
 
-	// The secret list does not carry versions, so each secret needs its own
-	// call. Failures stay on the secret so the rest of the column renders.
+	// Failures stay on the secret so the rest of the column renders.
 	grp, gctx := errgroup.WithContext(ctx)
 	grp.SetLimit(versionListConcurrency)
 	for i := range secrets {
@@ -57,7 +59,7 @@ func (g *GCP) ListSecrets(ctx context.Context, project string) ([]Secret, error)
 			return nil
 		})
 	}
-	_ = grp.Wait()
+	_ = grp.Wait() // every goroutine returns nil; errors are per secret
 	return secrets, nil
 }
 
@@ -66,22 +68,33 @@ func (g *GCP) latestEnabled(ctx context.Context, project, secret string) (*Versi
 		Parent: "projects/" + project + "/secrets/" + secret,
 		Filter: "state:ENABLED",
 	})
-	var latest *Version
+	var versions []*secretmanagerpb.SecretVersion
 	for {
 		v, err := it.Next()
 		if errors.Is(err, iterator.Done) {
-			return latest, nil
+			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list versions of %s in %s: %w", secret, project, err)
 		}
+		versions = append(versions, v)
+	}
+	return highest(versions)
+}
+
+// highest returns the version with the largest number, which is what
+// Secret Manager resolves "latest" to among enabled versions. It returns nil
+// for an empty list.
+func highest(versions []*secretmanagerpb.SecretVersion) (*Version, error) {
+	var latest *Version
+	for _, v := range versions {
 		n, err := strconv.Atoi(path.Base(v.GetName()))
 		if err != nil {
 			return nil, fmt.Errorf("unexpected version name %q", v.GetName())
 		}
-		// "latest" is the highest enabled version number.
 		if latest == nil || n > latest.Number {
 			latest = &Version{Number: n, Created: v.GetCreateTime().AsTime()}
 		}
 	}
+	return latest, nil
 }
