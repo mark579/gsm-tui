@@ -1,0 +1,179 @@
+# gsm-tui — design
+
+Status: design settled for v1; the former open questions are answered under
+**Decisions**.
+
+## Problem
+
+Teams that run the same app in several environments (here: dev, staging, prod) keep their
+secrets in Google Secret Manager, one GCP project per environment. The console and `gcloud`
+show one project at a time, so the questions people actually ask are slow to answer:
+
+- Does this secret exist in every environment?
+- Which environment got the new value and which did not?
+- How old is the value in prod?
+
+The usual failure is a secret added or rotated in dev and forgotten in staging or prod.
+
+## Goal
+
+A terminal UI that shows every secret across all environments in one grid and makes each
+gap quick to fix, without weakening the access controls Secret Manager already has.
+
+Not goals for v1: managing IAM, deleting secret containers, creating them other than
+through Promote, talking to GKE, or supporting secret stores other than Google Secret
+Manager.
+
+## Core model
+
+- An **environment** is a named GCP project. The list comes from a config file.
+- A **secret** is identified by its name. The same name in two projects is the same row.
+- A **cell** is one secret in one environment: missing, or its latest enabled version
+  number and that version's creation time.
+
+## Main view
+
+```
+ NAME                    dev          staging      prod
+ alchemer-api-key        v4  12d      v3  40d      v3  41d
+ sftp-host-key           v1  210d     v1  210d     —  missing
+ teams-bot-secret        v7  2d       v6  9d       v6  9d
+```
+
+- Rows sort by name; `/` filters by substring.
+- A row is flagged when a secret is missing from at least one environment.
+- The grid is built from list calls only. It never reads a secret value.
+- Each environment loads independently. A project the user cannot list shows an error in
+  its column header and the other columns still render.
+
+## Actions (v1)
+
+All actions apply to the selected cell.
+
+| Action | Behaviour |
+|---|---|
+| Reveal | Fetch and show the latest value, masked until requested, hidden again on any navigation. |
+| Copy | Put the value on the clipboard and clear the clipboard after 30 seconds. |
+| Add version | Open `$EDITOR` on a temp file, add the saved contents as a new version. |
+| Promote | Add the selected cell's value as a new version in another environment. If the secret does not exist there, create it first (automatic replication, no labels). The confirmation screen says when it will create the secret. |
+| Versions | List versions of the cell with state and creation time. |
+| Roll back | Re-add an older version's payload as a new version. |
+| Disable | Disable a specific version. |
+| Compare values | For the selected row, report which environments hold identical values. Never shows values. |
+| Diff keys | For the selected row, parse each environment's value as dotenv or JSON and show which key names each has. Never shows values. |
+
+Roll back re-adds the old payload instead of disabling newer versions because Secret
+Manager has no pinning: "latest" is the highest enabled version. Re-adding keeps history
+linear and leaves the newer version inspectable.
+
+Destroying versions is deliberately absent from v1; it is irreversible.
+
+## Safety rules
+
+These are requirements, not preferences.
+
+- Values are never written to disk, logs, or terminal scrollback. The UI runs in the
+  alternate screen and clears revealed values on exit.
+- The editor temp file lives on a memory-backed filesystem (`/dev/shm` on Linux), is
+  created mode 0600, and is removed when the editor exits, including on error.
+- Any write to an environment marked `protected` in config requires typing the secret
+  name to confirm.
+- Authentication is the user's own Application Default Credentials. The tool holds no
+  credentials of its own, so IAM remains the real gate and audit logs name a person.
+- A permission error on one cell is shown in that cell and does not end the session.
+
+## Configuration
+
+One file, `~/.config/gsm-tui/config.toml`, overridable with `--config`:
+
+```toml
+[[env]]
+name = "dev"
+project = "example-dev"
+
+[[env]]
+name = "staging"
+project = "example-staging"
+
+[[env]]
+name = "prod"
+project = "example-prod"
+protected = true
+```
+
+Column order follows file order.
+
+## Stack
+
+- Go, with [Bubble Tea](https://github.com/charmbracelet/bubbletea) for the UI loop,
+  Bubbles for the table and inputs, Lip Gloss for layout.
+- `cloud.google.com/go/secretmanager` for all API access. Do not shell out to `gcloud`;
+  it costs about a second per call.
+- API calls run as Bubble Tea commands so the UI stays responsive while projects load.
+- Ship as a single binary. Go is not installed globally on the author's machine, so the
+  repo needs a Nix flake that provides the toolchain.
+
+Keep the Secret Manager access behind one small package with an in-memory fake, so the
+UI and the promote/rollback logic can be tested without a GCP project.
+
+## Phases
+
+Agreed 2026-12-15. Ordered by risk: each phase touches more sensitive operations than the last, and
+each one ends with something usable on its own.
+
+**Phase 1 — Read-only grid.** Nix flake, config loading, the Secret Manager package
+(interface, real client, in-memory fake) limited to list calls, and the main view:
+per-environment loading, error in the column header, flagged rows, sort, `/` filter.
+Never reads a value. Done when it answers "does this secret exist everywhere, and how old
+is each value" against real projects.
+
+**Phase 2 — Reading values.** Reveal, Copy (with clipboard clearing), Versions list,
+Compare values, Diff keys. Still no writes. This is where the value-handling safety
+rules (alternate screen, clearing on navigation and exit, no logging) get exercised.
+
+**Phase 3 — Writes.** The confirmation screen (typed secret name for `protected`
+environments), then Add version (`$EDITOR` in `/dev/shm`), Promote, Roll back, Disable.
+
+Promote creates the secret in the target environment when it is missing there (decided
+2026-12-15), so the most common gap, a secret that was never created in prod, can be
+fixed from the grid.
+
+## Decisions
+
+Answers to what used to be the open questions (decided 2026-12-15).
+
+1. **Terraform boundary: no Terraform awareness.** The tool is meant to be open source,
+   and declaring containers in Terraform while setting values out of band is one team's
+   practice, not a common one. v1 still manages versions only, but the grid knows nothing
+   about Terraform.
+2. **Blob secrets: key-level diff is in, as an explicit per-row action.** It reads the
+   row's values in every environment, parses them as dotenv or JSON, and shows which key
+   names each environment has. It never shows values. The grid itself still never reads
+   a value.
+3. **Value comparison: in, as an explicit per-row action.** Reports which environments
+   hold identical values for the row. Shows equal/different only, never the values.
+4. **Deploy lag: out.** No GKE access, no "is this running" indicator.
+5. **Prior art: model the concepts on Doppler.** See below.
+6. **Name: `gsm-tui`.**
+
+## Doppler as the model
+
+Doppler is a web UI, but its concepts are the reference for how this tool should feel.
+
+| Doppler | gsm-tui |
+|---|---|
+| Project | One config file: a set of environments holding the same secrets |
+| Environment / config (dev, stg, prd) | An environment column |
+| Secrets compared across configs | The main grid |
+| "Missing in other configs" indicator | Flagged row |
+| Values masked until revealed | Reveal |
+| Adding a secret's value to other configs | Promote |
+| Review of changes before saving | Confirmation screen before every write, naming the environment and secret |
+| Config log and rollback | Versions and Roll back, per secret |
+
+Not carried over: branch and personal configs, secret references, integrations and
+syncs, and Doppler's own access model (IAM stays the gate).
+
+One real difference: a Doppler secret is a single key with a single value, while a
+Secret Manager secret may hold a whole dotenv or JSON document. The key-level diff
+(decision 2) is what gives blob secrets the Doppler-style per-key comparison.
