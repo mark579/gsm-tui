@@ -28,13 +28,14 @@ With Nix, run `nix develop path:. -c make demo`.
 Look for **DEMO** on every screen. The in-memory emulator skips your config and Google credentials and resets on exit. Your editor and clipboard are real, so use sample values only.
 
 <details>
-<summary><strong>Try promoting a sample secret to a protected environment</strong></summary>
-
-From the grid, select `smtp-password` in dev. Press <kbd>p</kbd>, choose `prod *`, and press <kbd>Enter</kbd> to review the change.
+<summary>Promoting a secret to prod (screenshot)</summary>
 
 ![Promotion review showing that gsm-tui will create smtp-password in demo-prod from dev v1. Cancel is selected and Confirm is disabled.](docs/promotion.png)
 
-Type `smtp-password`, then press <kbd>Tab</kbd> and <kbd>Enter</kbd> to confirm. You'll see `v1` appear in prod. Press <kbd>Esc</kbd> during review to cancel.
+**To try this in your terminal**, run `go run . --demo` or press <kbd>Esc</kbd> to return to the demo grid.
+
+1. Select `smtp-password` in dev. Press <kbd>p</kbd>, choose `prod *`, and press <kbd>Enter</kbd> to open the review shown above.
+2. Press <kbd>Esc</kbd> to cancel, or type `smtp-password` and press <kbd>Tab</kbd> then <kbd>Enter</kbd> to confirm. If you confirm, `v1` appears in prod.
 
 </details>
 
