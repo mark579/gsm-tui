@@ -4,7 +4,9 @@
 
 ## Reporting a problem
 
-A private reporting channel has yet to be published. Please keep sensitive details out of public issues, pull requests and discussions. For a future private report, prepare the commit or version, OS, expected and observed behavior, and minimal steps using synthetic demo data. Omit credentials, values, identifiers, config files, screenshots and raw logs.
+Use [GitHub's private reporting form](https://github.com/mark579/gsm-tui/security/advisories/new) to report a suspected vulnerability. Please keep sensitive details out of public issues, pull requests and discussions.
+
+Include the commit or version, OS, expected and observed behavior, and minimal steps using synthetic demo data. Omit credentials, secret values, project and secret identifiers, config files, screenshots and raw logs.
 
 ## What each action accesses
 
