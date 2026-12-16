@@ -3,7 +3,7 @@
 
 .PHONY: offline e2e demo check build run fmt lint test vuln tidy-check
 
-# Everything CI runs except vuln, which is a separate job.
+# Local checks. CI also runs offline tests, the package build and the dependency check.
 check: tidy-check lint test e2e
 
 build:
@@ -23,7 +23,7 @@ lint:
 	sh e2e/check-imports.sh
 
 test:
-	go test -race ./...
+	go test -race -count=1 ./...
 
 e2e:
 	go test -tags=e2e -count=1 -timeout=90s ./e2e
