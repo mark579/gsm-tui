@@ -460,7 +460,7 @@ func TestCopyCountsDownAndClears(t *testing.T) {
 
 func TestClearCopiedOnExit(t *testing.T) {
 	h := loaded(t, fixture()).to("api-key", 0).act(keys("c")[0])
-	if err := h.m.ClearCopied(); err != nil {
+	if err := h.m.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.clip.clearIfs) != 1 || h.clip.clearIfs[0] != sha256.Sum256([]byte("val-shared")) || h.clip.board != nil {

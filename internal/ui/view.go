@@ -93,6 +93,9 @@ func (m Model) render() string {
 func (m Model) titleLine() string {
 	left := m.styles.title.Render("gsm-tui")
 	var tags []string
+	if m.deps.ReadOnly {
+		tags = append(tags, "read-only")
+	}
 	if q := m.filter.Value(); q != "" && !m.filtering {
 		tags = append(tags, "filter: "+q)
 	}

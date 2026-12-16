@@ -105,6 +105,8 @@ func (m Model) detailLoading() bool {
 		return m.compare.loading
 	case screenDiff:
 		return m.diff.loading
+	case screenReview:
+		return m.review.busy
 	default:
 		return false
 	}
@@ -134,15 +136,21 @@ func (m Model) openReveal() (tea.Model, tea.Cmd) {
 
 func (m Model) openVersions() (tea.Model, tea.Cmd) {
 	r, _, _ := m.selected()
+	return m.loadVersions(m.cursorCol, r.name)
+}
+
+// loadVersions opens (or reopens, after a write) the Versions screen.
+func (m Model) loadVersions(env int, name string) (Model, tea.Cmd) {
 	m.seq++
-	m.versions = &versionsState{seq: m.seq, env: m.cursorCol, secret: r.name, loading: true}
-	client, project, seq, name := m.deps.Client, m.envs[m.cursorCol].Project, m.seq, r.name
-	return m.open(screenVersions, func() tea.Msg {
+	m.versions = &versionsState{seq: m.seq, env: env, secret: name, loading: true}
+	client, project, seq := m.deps.Client, m.envs[env].Project, m.seq
+	next, cmd := m.open(screenVersions, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 		defer cancel()
 		vs, err := client.ListVersions(ctx, project, name)
 		return versionsMsg{seq: seq, versions: vs, err: err}
 	})
+	return next.(Model), cmd
 }
 
 // target is one environment's part in a row-wide action.
@@ -280,12 +288,16 @@ func (m Model) detailResult(msg tea.Msg) Model {
 	return m
 }
 
-// closeDetail returns to the grid, zeroing any revealed value.
+// closeDetail returns to the grid, zeroing any value held for Reveal or for
+// an Add version review.
 func (m Model) closeDetail() Model {
 	if m.reveal != nil {
 		values.Zero(m.reveal.value)
 	}
-	m.reveal, m.versions, m.compare, m.diff = nil, nil, nil, nil
+	if m.review != nil {
+		values.Zero(m.review.payload)
+	}
+	m.reveal, m.versions, m.compare, m.diff, m.pick, m.review = nil, nil, nil, nil, nil, nil
 	m.screen = screenGrid
 	m.clamp()
 	return m
@@ -296,10 +308,21 @@ func (m Model) updateDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		return m.closeDetail(), tea.Quit
 	}
-	if m.screen == screenReveal {
+	switch m.screen {
+	case screenReveal:
 		return m.updateReveal(msg)
+	case screenPick:
+		return m.updatePick(msg)
+	case screenReview:
+		return m.updateReview(msg)
+	case screenGrid, screenVersions, screenCompare, screenDiff:
 	}
+	rollback, disable := m.versionActions()
 	switch {
+	case m.screen == screenVersions && rollback && key.Matches(msg, k.Rollback):
+		return m.openVersionWrite(actRollback)
+	case m.screen == screenVersions && disable && key.Matches(msg, k.Disable):
+		return m.openVersionWrite(actDisable)
 	case key.Matches(msg, k.Back):
 		return m.closeDetail(), nil
 	case key.Matches(msg, k.Quit):
@@ -372,7 +395,7 @@ func (m *Model) moveDetail(delta int) {
 	case screenDiff:
 		st := m.diff
 		st.offset = max(0, min(st.offset+delta, len(st.keys)-h))
-	case screenGrid, screenReveal, screenCompare:
+	case screenGrid, screenReveal, screenCompare, screenPick, screenReview:
 	}
 }
 
@@ -404,6 +427,14 @@ func (m Model) renderDetail() string {
 	case screenDiff:
 		crumbs = []string{m.diff.secret, "diff keys"}
 		body, status = m.diffBody()
+	case screenPick:
+		st := m.pick
+		crumbs = []string{st.secret, fmt.Sprintf("promote from %s v%d", m.envs[st.src].Name, st.version)}
+		body, status = m.pickBody()
+	case screenReview:
+		st := m.review
+		crumbs = []string{st.secret, m.envs[st.env].Name, "review"}
+		body, status = m.reviewBody()
 	case screenGrid:
 	}
 
@@ -440,7 +471,19 @@ func (m Model) detailFooter() string {
 		}
 		hints = append(hints, closeHint)
 	case screenVersions:
-		hints = []key.Binding{scrollHint, k.Back, k.Quit}
+		hints = []key.Binding{scrollHint}
+		rollback, disable := m.versionActions()
+		if rollback {
+			hints = append(hints, k.Rollback)
+		}
+		if disable {
+			hints = append(hints, k.Disable)
+		}
+		hints = append(hints, k.Back, k.Quit)
+	case screenPick:
+		hints = []key.Binding{scrollHint, pickHint, cancelHint}
+	case screenReview:
+		hints = []key.Binding{focusHint, selectHint, cancelHint}
 	case screenDiff:
 		hints = []key.Binding{scrollHint, k.Back, k.Quit}
 	case screenCompare, screenGrid:
@@ -494,12 +537,7 @@ func (m Model) versionsBody() ([]string, string) {
 	case len(st.versions) == 0:
 		return []string{"   " + m.styles.dim.Render("no versions")}, ctx
 	}
-	latest := 0
-	for _, v := range st.versions {
-		if v.State == gsm.StateEnabled && v.Number > latest {
-			latest = v.Number
-		}
-	}
+	latest := latestEnabled(st.versions)
 	header := fmt.Sprintf("   %-9s %-11s %-18s %-6s", "VERSION", "STATE", "CREATED", "AGE")
 	body := []string{m.styles.header.Render(header), m.styles.rule.Render("   " + strings.Repeat("─", lipgloss.Width(header)-3))}
 	h := m.detailBodyHeight() - len(body)

@@ -197,6 +197,32 @@ Promote creates the secret in the target environment when it is missing there (d
 2026-12-15), so the most common gap, a secret that was never created in prod, can be
 fixed from the grid.
 
+Phase 3 details (decided 2026-12-16):
+
+- **`--readonly`** disables every write action; the title line says "read-only".
+- **Review screen** before every write. It names the action, environment, project and
+  secret, and says "create secret" vs "add version". Focus starts on Cancel; `esc`
+  cancels. For `protected` environments Confirm stays disabled until the secret name
+  is typed exactly.
+- **Add version** (`a`) works on cells whose secret exists. The temp file is prefilled
+  with the cell's current value (empty if none), so dotenv/JSON documents can be
+  edited in place. One trailing newline is stripped (editors add one), and the review
+  says so. An unchanged or empty result saves nothing.
+- **Editor safety.** The temp file is in `/dev/shm`, mode 0600, removed when the
+  editor exits, including on error. Without `/dev/shm` (e.g. macOS) Add version is
+  unavailable. Editors can still leak contents through their own files: for
+  vi/vim/nvim the tool passes flags that disable swap, undo, backup and
+  viminfo/ShaDa. Other editors are not hardened; GUI editors with hot-exit backups
+  (e.g. VS Code) are not safe for secrets. `$VISUAL`, then `$EDITOR`, then `vi`.
+- **Promote** (`p`) picks a target environment, then reviews. The value is read and
+  written inside one command and never held in the model.
+- **Roll back** (`b`) and **Disable** (`x`) act on the version selected in the
+  Versions screen. Roll back needs an enabled version that is not already latest
+  (disabled versions cannot be read). Disabling the last enabled version is allowed,
+  with a warning that "latest" will stop resolving.
+- After a write, the affected column reloads and the status line reports the new
+  version.
+
 ## Decisions
 
 Answers to what used to be the open questions (decided 2026-12-15).

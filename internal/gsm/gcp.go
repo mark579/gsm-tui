@@ -121,6 +121,52 @@ func (g *GCP) Access(ctx context.Context, project, secret string, version int) (
 	return data, nil
 }
 
+// CreateSecret implements Client.
+func (g *GCP) CreateSecret(ctx context.Context, project, secret string) error {
+	_, err := g.c.CreateSecret(ctx, &secretmanagerpb.CreateSecretRequest{
+		Parent:   "projects/" + project,
+		SecretId: secret,
+		Secret: &secretmanagerpb.Secret{
+			Replication: &secretmanagerpb.Replication{
+				Replication: &secretmanagerpb.Replication_Automatic_{Automatic: &secretmanagerpb.Replication_Automatic{}},
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("create %s in %s: %w", secret, project, err)
+	}
+	return nil
+}
+
+// AddVersion implements Client. It sends a CRC32C so Secret Manager can
+// detect corruption in transit.
+func (g *GCP) AddVersion(ctx context.Context, project, secret string, value []byte) (Version, error) {
+	crc := int64(crc32.Checksum(value, crc32.MakeTable(crc32.Castagnoli)))
+	pb, err := g.c.AddSecretVersion(ctx, &secretmanagerpb.AddSecretVersionRequest{
+		Parent:  secretName(project, secret),
+		Payload: &secretmanagerpb.SecretPayload{Data: value, DataCrc32C: &crc},
+	})
+	if err != nil {
+		return Version{}, fmt.Errorf("add version to %s in %s: %w", secret, project, err)
+	}
+	vs, err := toVersions([]*secretmanagerpb.SecretVersion{pb})
+	if err != nil {
+		return Version{}, err
+	}
+	return vs[0], nil
+}
+
+// DisableVersion implements Client.
+func (g *GCP) DisableVersion(ctx context.Context, project, secret string, version int) error {
+	_, err := g.c.DisableSecretVersion(ctx, &secretmanagerpb.DisableSecretVersionRequest{
+		Name: fmt.Sprintf("%s/versions/%d", secretName(project, secret), version),
+	})
+	if err != nil {
+		return fmt.Errorf("disable %s v%d in %s: %w", secret, version, project, err)
+	}
+	return nil
+}
+
 func secretName(project, secret string) string {
 	return "projects/" + project + "/secrets/" + secret
 }

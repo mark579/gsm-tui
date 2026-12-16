@@ -29,9 +29,12 @@ globally, never add `tool` directives to go.mod. When go.sum changes, update
   grouping, dotenv/JSON keys). Its errors never quote input.
 - `internal/clipboard`: platform clipboard tools; values go over stdin, never argv.
 - `internal/ui`: Bubble Tea v2 model. Depends on `gsm.Client` and the `ui.Clipboard`
-  interface, never on concrete implementations. Only the Reveal screen keeps a value
-  in the model (zeroed on close); other value reads happen inside the `tea.Cmd` and
-  return only results (hashes, groups, key names).
+  interface, never on concrete implementations. Only the Reveal screen and the Add
+  version review keep a value in the model (zeroed on close); other value reads and
+  copies (Promote, Roll back) happen inside the `tea.Cmd` and return only results
+  (hashes, groups, key names, new versions).
+- `internal/editor`: `$EDITOR` sessions on a `/dev/shm` temp file (0600, always
+  removed); hardening flags for vi/vim/nvim.
 
 ## Go conventions
 

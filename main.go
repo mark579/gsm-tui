@@ -29,6 +29,7 @@ func run() error {
 		return err
 	}
 	configPath := flag.String("config", defaultPath, "path to config file")
+	readOnly := flag.Bool("readonly", false, "disable every write action")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -42,7 +43,7 @@ func run() error {
 	}
 	defer client.Close()
 
-	deps := ui.Deps{Client: client}
+	deps := ui.Deps{Client: client, ReadOnly: *readOnly}
 	if tool, err := clipboard.Detect(); err != nil {
 		deps.ClipboardErr = err
 	} else {
@@ -50,10 +51,10 @@ func run() error {
 	}
 
 	final, runErr := tea.NewProgram(ui.New(cfg.Envs, deps)).Run()
-	// Quitting before the copy countdown ends must not leave a secret on the
-	// clipboard.
+	// Quitting early must not leave a secret on the clipboard or in a temp
+	// file.
 	if m, ok := final.(ui.Model); ok {
-		if err := m.ClearCopied(); err != nil {
+		if err := m.Close(); err != nil {
 			fmt.Fprintln(os.Stderr, "gsm-tui: could not clear clipboard:", err)
 		}
 	}
