@@ -25,8 +25,11 @@ func (p terminal) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-S", p.socket, "-f", "/dev/null"}, args...)...)
 	// Do not inherit the user's tmux session, cloud settings or desktop.
 	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + p.dir, "SHELL=/bin/sh", "LANG=C.UTF-8", "TZ=UTC",
+		"PATH=" + p.dir + ":" + os.Getenv("PATH"), "HOME=" + p.dir, "SHELL=/bin/sh", "LANG=C.UTF-8", "TZ=UTC",
 		"VISUAL=/bin/sh " + filepath.Join(p.dir, "edit"), "GOOGLE_APPLICATION_CREDENTIALS=" + filepath.Join(p.dir, "missing.json"),
+	}
+	if os.Getenv("GSM_OFFLINE_BIN") != "" {
+		cmd.Env = append(cmd.Env, "DISPLAY=:demo")
 	}
 	return cmd
 }
@@ -94,7 +97,12 @@ printf 'edited-in-demo\n' > "$1"
 		defer cancel()
 		_ = p.command(ctx, "kill-server").Run()
 	})
-	args := []string{"new-session", "-d", "-x", "120", "-y", "30", bin, "--demo"}
+	args := []string{"new-session", "-d", "-x", "120", "-y", "30"}
+	if os.Getenv("GSM_OFFLINE_BIN") != "" {
+		installClipboard(t, dir)
+		args = append(args, traceArgs(filepath.Join(dir, "sockets"))...)
+	}
+	args = append(args, bin, "--demo")
 	p.run(append(args, flags...)...)
 	p.run("set-option", "-w", "remain-on-exit", "on")
 	p.wait("DEMO", "api-key v2 3d v2 3d v2 3d", "smtp-password v1 2d missing missing", "worker-token missing v1 9d disabled")
@@ -106,6 +114,9 @@ func (p terminal) quit() {
 	p.keys("q")
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
 		if strings.TrimSpace(p.run("display-message", "-p", "#{pane_dead}:#{pane_dead_status}")) == "1:0" {
+			if os.Getenv("GSM_OFFLINE_BIN") != "" {
+				verifyTrace(p.t, filepath.Join(p.dir, "sockets"))
+			}
 			return
 		}
 	}
@@ -113,9 +124,22 @@ func (p terminal) quit() {
 }
 
 func TestDemo(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "gsm-tui")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "..").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	bin := os.Getenv("GSM_OFFLINE_BIN")
+	if bin == "" {
+		bin = filepath.Join(t.TempDir(), "gsm-tui")
+		if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "..").CombinedOutput(); err != nil {
+			t.Fatalf("build: %v: %s", err, out)
+		}
+	} else {
+		t.Run("isolated clipboard", func(t *testing.T) {
+			p := start(t, bin)
+			p.keys("c")
+			p.wait("clipboard clears")
+			p.quit()
+			if _, err := os.Stat(filepath.Join(p.dir, "cleared")); err != nil {
+				t.Fatal("demo clipboard was not cleared")
+			}
+		})
 	}
 
 	t.Run("compare and diff", func(t *testing.T) {

@@ -18,6 +18,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix develop path:. -c go version
       - run: nix develop path:. -c make check
+      - name: Run demo workflows without networking
+        run: nix develop path:. -c make offline
       - run: nix build path:. # the package output still builds
 
   vuln:

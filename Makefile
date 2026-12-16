@@ -1,7 +1,7 @@
 # Works with or without Nix: inside `nix develop` (or direnv) every tool is
 # provided; otherwise install tmux, Go, golangci-lint v2 and govulncheck yourself.
 
-.PHONY: e2e demo check build run fmt lint test vuln tidy-check
+.PHONY: offline e2e demo check build run fmt lint test vuln tidy-check
 
 # Everything CI runs except vuln, which is a separate job.
 check: tidy-check lint test e2e
@@ -20,12 +20,16 @@ fmt:
 
 lint:
 	golangci-lint run --build-tags=e2e ./...
+	sh e2e/check-imports.sh
 
 test:
 	go test -race ./...
 
 e2e:
 	go test -tags=e2e -count=1 -timeout=90s ./e2e
+
+offline:
+	sh e2e/offline.sh
 
 vuln:
 	govulncheck ./...
