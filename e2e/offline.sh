@@ -3,7 +3,7 @@
 set -eu
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-go build -o "$dir/gsm-tui" .
+go build -o "$dir/gsm" .
 go test -c -tags=e2e -o "$dir/demo.test" ./e2e
 
 # Hosted Ubuntu runners can restrict unprivileged user namespaces. In that
@@ -14,4 +14,4 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 else
     set -- unshare --user --map-root-user --net
 fi
-"$@" "$(command -v env)" PATH="$PATH" GSM_OFFLINE_BIN="$dir/gsm-tui" "$dir/demo.test" -test.v -test.parallel=3 -test.timeout=90s
+"$@" "$(command -v env)" PATH="$PATH" GSM_OFFLINE_BIN="$dir/gsm" "$dir/demo.test" -test.v -test.parallel=3 -test.timeout=90s

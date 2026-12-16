@@ -144,7 +144,7 @@ func (p terminal) quit() {
 func TestDemo(t *testing.T) {
 	bin := os.Getenv("GSM_OFFLINE_BIN")
 	if bin == "" {
-		bin = filepath.Join(t.TempDir(), "gsm-tui")
+		bin = filepath.Join(t.TempDir(), "gsm")
 		if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "..").CombinedOutput(); err != nil {
 			t.Fatalf("build: %v: %s", err, out)
 		}

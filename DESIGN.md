@@ -102,9 +102,9 @@ All actions apply to the selected cell.
 
 | Action | Behaviour |
 |---|---|
-| Reveal | Fetch and show the latest value, masked until requested, hidden again on any navigation. |
-| Copy | Put the value on the clipboard and clear the clipboard after 30 seconds. |
-| Add version | Open `$EDITOR` on a temp file, add the saved contents as a new version. |
+| Reveal | Fetch the displayed version on open, mask until requested and drop on close. |
+| Copy | Put the value on the clipboard and attempt cleanup after 30 seconds or on quit. |
+| Add version | Edit a temporary file and confirm before adding a version. |
 | Promote | Add the selected cell's value as a new version in another environment. If the secret does not exist there, create it first (automatic replication, no labels). The confirmation screen says when it will create the secret. |
 | Versions | List versions of the cell with state and creation time. |
 | Roll back | Re-add an older version's payload as a new version. |
@@ -120,16 +120,13 @@ Destroying versions is deliberately absent from v1; it is irreversible.
 
 ## Safety rules
 
-These are requirements, not preferences.
+See [SECURITY.md](SECURITY.md) for the data flows, permissions and verification steps.
 
-- Values are never written to disk, logs, or terminal scrollback. The UI runs in the
-  alternate screen and clears revealed values on exit.
-- The editor temp file lives on a memory-backed filesystem (`/dev/shm` on Linux), is
-  created mode 0600, and is removed when the editor exits, including on error.
-- Any write to an environment marked `protected` in config requires typing the secret
-  name to confirm.
-- Authentication is the user's own Application Default Credentials. The tool holds no
-  credentials of its own, so IAM remains the real gate and audit logs name a person.
+- Keep values out of application logs. Use the alternate screen and clear mutable
+  buffers where possible. Terminal recording, OS storage and runtime copies can persist.
+- Require the secret name for writes to environments marked `protected`.
+- Use Application Default Credentials. IAM governs access and logs may identify
+  a user or service account.
 - A permission error on one cell is shown in that cell and does not end the session.
 
 ## Configuration
@@ -229,14 +226,11 @@ Phase 3 details (decided 2026-12-16):
   with the cell's current value (empty if none), so dotenv/JSON documents can be
   edited in place. Unmodified files are ignored. For edits, one trailing newline
   is stripped and the review says so. An unchanged or empty result saves nothing.
-- **Editor safety.** The temp file is in `/dev/shm`, mode 0600, removed when the
-  editor exits, including on error. A run killed while its editor is open cannot
-  clean up, so temp file names carry the process ID and the next start removes
-  files whose process no longer exists. Without `/dev/shm` (e.g. macOS) Add version is
-  unavailable. Editors can still leak contents through their own files: for
-  vi/vim/nvim the tool passes flags that disable swap, undo, backup and
-  viminfo/ShaDa. Other editors are not hardened; GUI editors with hot-exit backups
-  (e.g. VS Code) are not safe for secrets. `$VISUAL`, then `$EDITOR`, then `vi`.
+- **Editor safety.** Create a 0600 file in `/dev/shm` and attempt removal on
+  editor exit, including errors. Live startup attempts cleanup for dead process IDs.
+  Add requires this directory, typically absent on macOS. Its backing filesystem
+  is unchecked. Use `$VISUAL`, then `$EDITOR`, then `vi`. Vim-family flags reduce
+  persistence risks. Editors and plugins can still save or transmit copies.
 - **Promote** (`p`) picks a target environment, then reviews. The value is read and
   written inside one command and never held in the model. If the target already
   exists when creating it, refresh the column and require a new review. If creation

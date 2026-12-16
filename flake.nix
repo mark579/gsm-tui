@@ -22,6 +22,8 @@
       packages = forAllSystems (pkgs: {
         default = (pkgs.buildGoModule.override { go = goFor pkgs; }) {
           pname = "gsm-tui";
+          meta.mainProgram = "gsm";
+          postInstall = ''mv "$out/bin/gsm-tui" "$out/bin/gsm"'';
           version = self.shortRev or "dirty";
           src = self;
           # Update when vendored packages change: set to lib.fakeHash, build, paste the "got:" hash.

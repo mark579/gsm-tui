@@ -11,10 +11,10 @@
 
 ## Try the demo
 
-From the repository root, run the demo with Go. No Google account or config needed.
+Download the archive for your platform from [Releases](https://github.com/mark579/gsm-tui/releases), verify it against `SHA256SUMS` and extract `gsm`. From source, run `make build` and use `./bin/gsm`. No Google account or config needed for the demo.
 
 ```sh
-go run . --demo
+./gsm --demo
 ```
 
 With Nix, run `nix develop path:. -c make demo`.
@@ -32,7 +32,7 @@ Look for **DEMO** on every screen. The in-memory emulator skips your config and 
 
 ![Promotion review showing that gsm-tui will create smtp-password in demo-prod from dev v1. Cancel is selected and Confirm is disabled.](docs/promotion.png)
 
-**To try this in your terminal**, run `go run . --demo` or press <kbd>Esc</kbd> to return to the demo grid.
+**To try this in your terminal**, run `./gsm --demo` or press <kbd>Esc</kbd> to return to the demo grid.
 
 1. Select `smtp-password` in dev. Press <kbd>p</kbd>, choose `prod *`, and press <kbd>Enter</kbd> to open the review shown above.
 2. Press <kbd>Esc</kbd> to cancel, or type `smtp-password` and press <kbd>Tab</kbd> then <kbd>Enter</kbd> to confirm. If you confirm, `v1` appears in prod.
@@ -40,6 +40,8 @@ Look for **DEMO** on every screen. The in-memory emulator skips your config and 
 </details>
 
 ## Connect your projects
+
+See the [security guide](SECURITY.md) for permissions, local copies and how to verify reads.
 
 Set up Google Application Default Credentials. Save one `[[env]]` entry per project in `~/.config/gsm-tui/config.toml`, replacing the example project IDs with your own. The order sets the grid columns.
 
@@ -57,7 +59,7 @@ protected = true
 Start in **read-only mode** to block writes. You can still read and copy values your account can access.
 
 ```sh
-go run . --readonly
+./gsm --readonly
 ```
 
 To use a different config file, pass `--config <path>`. Omit `--readonly` to enable writes. Every write starts with **Cancel** selected. Protected environments (`*`) also require typing the exact secret name.
