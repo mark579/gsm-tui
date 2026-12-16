@@ -1,29 +1,47 @@
 # gsm-tui
 
-Compare Google Secret Manager projects side by side in your terminal. Spot missing secrets, inspect version history, and promote a value between environments. The grid lists metadata without reading secret values.
+**Compare Google Secret Manager projects side by side in your terminal.** Spot missing secrets and inspect version history without reading secret values. When you're ready, promote a version to another environment.
 
-```text
-  NAME            dev       staging     prod *
-  api-key         v2  3d    v2  3d      v2  3d
-● smtp-password   v1  2d    missing     missing
-● worker-token    missing   v1  9d      disabled
-```
+[Try the demo](#try-the-demo) · [Connect your projects](#connect-your-projects) · [Keyboard shortcuts](#keyboard-shortcuts) · [Development](#development)
 
-## Try it without a Google account
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/grid.png">
+  <img src="docs/demo.gif" alt="Demo grid comparing five secrets across dev, staging, and prod. The app-config values differ across all three projects, and prod is missing the DEBUG key.">
+</picture>
 
-From the repository root, run `go run . --demo` or use Nix.
+## Try the demo
+
+From the repository root, run the demo with Go. No Google account or config needed.
 
 ```sh
-nix develop path:. -c make demo
+go run . --demo
 ```
 
-Look for **DEMO** on every screen. The demo uses an in-memory Secret Manager emulator, skips your config and Google credentials, and resets on exit. Your editor and clipboard are real, so use sample values only.
+With Nix, run `nix develop path:. -c make demo`.
 
-Try selecting `smtp-password` in dev. Press `p`, choose prod, and press Enter. Type `smtp-password`, then press Tab and Enter to confirm. Press Esc to cancel instead.
+**Do matching version numbers mean matching values?**
+
+1. Press <kbd>j</kbd> to move down to `app-config`. All three projects show `v1`.
+2. Press <kbd>=</kbd> to compare. All three values differ. The comparison reads them in memory without displaying them.
+3. Press <kbd>Esc</kbd> then <kbd>d</kbd> to compare key names. Prod has `ENV` and `PORT` but lacks `DEBUG`.
+
+Look for **DEMO** on every screen. The in-memory emulator skips your config and Google credentials and resets on exit. Your editor and clipboard are real, so use sample values only.
+
+<details>
+<summary>Promoting a secret to prod (screenshot)</summary>
+
+![Promotion review showing that gsm-tui will create smtp-password in demo-prod from dev v1. Cancel is selected and Confirm is disabled.](docs/promotion.png)
+
+**To try this in your terminal**, run `go run . --demo` or press <kbd>Esc</kbd> to return to the demo grid.
+
+1. Select `smtp-password` in dev. Press <kbd>p</kbd>, choose `prod *`, and press <kbd>Enter</kbd> to open the review shown above.
+2. Press <kbd>Esc</kbd> to cancel, or type `smtp-password` and press <kbd>Tab</kbd> then <kbd>Enter</kbd> to confirm. If you confirm, `v1` appears in prod.
+
+</details>
 
 ## Connect your projects
 
-Set up Google Application Default Credentials and save your project IDs (one environment per project) in `~/.config/gsm-tui/config.toml` (or pass `--config <path>`).
+Set up Google Application Default Credentials. Save one `[[env]]` entry per project in `~/.config/gsm-tui/config.toml`, replacing the example project IDs with your own. The order sets the grid columns.
 
 ```toml
 [[env]]
@@ -36,25 +54,39 @@ project = "example-prod"
 protected = true
 ```
 
-Start with `go run . --readonly`. This blocks writes but still allows reading and copying values your account can access. Omit `--readonly` to enable writes. Every write starts with Cancel selected. Protected environments also require the exact secret name.
+Start in **read-only mode** to block writes. You can still read and copy values your account can access.
+
+```sh
+go run . --readonly
+```
+
+To use a different config file, pass `--config <path>`. Omit `--readonly` to enable writes. Every write starts with **Cancel** selected. Protected environments (`*`) also require typing the exact secret name.
+
+## Keyboard shortcuts
+
+Each cell shows the **newest enabled version** and its age. Google's `latest` alias points to the newest created version, even when disabled. A dot (`●`) marks a row where at least one project lacks the secret or has no enabled version.
 
 | Keys | Action |
 | --- | --- |
 | Arrows or `hjkl` | Move between secrets and projects |
-| `/` · `!` · `r` | Filter · show gaps · refresh |
-| `v` · `c` | Open masked value (press `v` again to reveal) · copy |
-| `=` · `d` | Compare values · diff dotenv or JSON keys |
-| `a` · `p` | Add a version in your editor · promote |
-| Enter | Open versions, then `b` to roll back or `x` to disable |
+| `/` · `!` · `r` | Filter by name · toggle gaps only · refresh |
+| `=` | Compare values across projects without displaying them |
+| `d` | Compare key names in dotenv or JSON secrets |
+| `v` · `c` | Open a masked value (`v` again to reveal) · copy |
+| `a` · `p` | Add a version in your editor · promote to another project |
+| Enter | Open version history, then `b` to roll back or `x` to disable |
 | `?` · Esc · `q` | Help · back · quit |
 
-**Before editing**, check your editor plugins and backups. Add version opens a temporary file in `/dev/shm` using `$VISUAL`, `$EDITOR`, or `vi`. The grid shows the newest enabled version. Google's `latest` alias points to the newest created version, even when disabled.
+**Before editing**, check your editor plugins and backups. Adding a version requires a memory-backed `/dev/shm`. gsm-tui opens a temporary file there using `$VISUAL`, `$EDITOR`, or `vi`.
 
 **Clipboard cleanup is best effort.** After 30 seconds or on normal quit, the app compares the current entry with the copied value by hash. A different entry is left alone. If the helper cannot read or clear the clipboard, the app reports that cleanup is unverified. Reading and clearing are separate operations. Forced termination can prevent cleanup, and clearing cannot recall copies in clipboard history or synced devices.
 
 ## Development
 
 Run `nix develop path:.`, then `make check` for lint, race tests, and terminal tests. Use `make e2e` for just the demo workflows in private tmux sessions. These tests do not cover Google IAM or organization policies. See [DESIGN.md](DESIGN.md) for details.
+
+<details>
+<summary>Offline verification and dependency maintenance</summary>
 
 ### Verify the offline demo
 
@@ -69,3 +101,5 @@ The suite checks two things independently. The demo must complete all demo workf
 The maintainer reviews weekly Dependabot and Nix update PRs and the scheduled CI results. Before merging, verify that `check`, `package`, and `vuln` all passed for the latest commit. Maintainers enforce this manually while `main` is unprotected. A failed scan, including a tool error, fails CI.
 
 Track any temporary exception in a maintainer-approved issue with its scope, reason, owner and expiry date. Remove it by that date or when the fix is available, whichever comes first.
+
+</details>
