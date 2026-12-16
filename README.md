@@ -2,22 +2,51 @@
 
 **Compare Google Secret Manager projects side by side in your terminal.** Spot missing secrets and inspect version history without reading secret values. When you're ready, promote a version to another environment.
 
-[Try the demo](#try-the-demo) · [Connect your projects](#connect-your-projects) · [Keyboard shortcuts](#keyboard-shortcuts) · [Development](#development)
+[Install](#install) · [Try the demo](#try-the-demo) · [Connect your projects](#connect-your-projects) · [Keyboard shortcuts](#keyboard-shortcuts) · [Development](#development)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/grid.png">
   <img src="docs/demo.gif" alt="Demo grid comparing five secrets across dev, staging, and prod. The app-config values differ across all three projects, and prod is missing the DEBUG key.">
 </picture>
 
-## Try the demo
+## Install
 
-Download the archive for your platform from [Releases](https://github.com/mark579/gsm-tui/releases), verify it against `SHA256SUMS` and extract `gsm`. From source, run `make build` and use `./bin/gsm`. No Google account or config needed for the demo.
+Download **one archive** and [SHA256SUMS](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/SHA256SUMS) into an empty directory. [v1.0.0-rc.1](https://github.com/mark579/gsm-tui/releases/tag/v1.0.0-rc.1) is a pre-release. The builds are unsigned and macOS builds are unnotarized.
+
+| Platform | Intel or AMD (x86-64) | ARM64 |
+| --- | --- | --- |
+| Linux | [amd64](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/gsm_v1.0.0-rc.1_linux_amd64.tar.gz) | [arm64](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/gsm_v1.0.0-rc.1_linux_arm64.tar.gz) |
+| macOS | [Intel](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/gsm_v1.0.0-rc.1_darwin_amd64.tar.gz) | [Apple silicon](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/gsm_v1.0.0-rc.1_darwin_arm64.tar.gz) |
+
+In that directory, verify the download and install `gsm` for your user. This replaces any existing `~/.local/bin/gsm`.
 
 ```sh
-./gsm --demo
+(
+  set -e
+  archive=$(echo gsm_*.tar.gz)
+  if command -v sha256sum >/dev/null; then
+    grep -F "  $archive" SHA256SUMS | sha256sum -c -
+  else
+    grep -F "  $archive" SHA256SUMS | shasum -a 256 -c -
+  fi
+  tar -xzf "$archive" gsm
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 gsm "$HOME/.local/bin/gsm"
+)
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-With Nix, run `nix develop path:. -c make demo`.
+If needed, add the `export` line to your shell profile for future sessions. To build from source, run `make build` in the repository and use `./bin/gsm`.
+
+## Try the demo
+
+No Google account or configuration needed.
+
+```sh
+gsm --demo
+```
+
+From a checkout with Nix, run `nix develop path:. -c make demo`.
 
 **Do matching version numbers mean matching values?**
 
@@ -32,7 +61,7 @@ Look for **DEMO** on every screen. The in-memory emulator skips your config and 
 
 ![Promotion review showing that gsm-tui will create smtp-password in demo-prod from dev v1. Cancel is selected and Confirm is disabled.](docs/promotion.png)
 
-**To try this in your terminal**, run `./gsm --demo` or press <kbd>Esc</kbd> to return to the demo grid.
+**To try this in your terminal**, run `gsm --demo` or press <kbd>Esc</kbd> to return to the demo grid.
 
 1. Select `smtp-password` in dev. Press <kbd>p</kbd>, choose `prod *`, and press <kbd>Enter</kbd> to open the review shown above.
 2. Press <kbd>Esc</kbd> to cancel, or type `smtp-password` and press <kbd>Tab</kbd> then <kbd>Enter</kbd> to confirm. If you confirm, `v1` appears in prod.
@@ -59,7 +88,7 @@ protected = true
 Start in **read-only mode** to block writes. You can still read and copy values your account can access.
 
 ```sh
-./gsm --readonly
+gsm --readonly
 ```
 
 To use a different config file, pass `--config <path>`. Omit `--readonly` to enable writes. Every write starts with **Cancel** selected. Protected environments (`*`) also require typing the exact secret name.
