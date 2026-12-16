@@ -64,6 +64,6 @@ The suite checks two things independently. The demo must complete all six workfl
 
 ### Dependency maintenance
 
-The maintainer reviews weekly Dependabot and Nix update PRs and the scheduled CI results. Before merging, verify that both `check` and `vuln` passed for the latest commit. Maintainers enforce this manually while `main` is unprotected. A failed scan, including a tool error, fails CI.
+The maintainer reviews weekly Dependabot and Nix update PRs and the scheduled CI results. Before merging, verify that `check`, `package`, and `vuln` all passed for the latest commit. Maintainers enforce this manually while `main` is unprotected. A failed scan, including a tool error, fails CI.
 
 Track any temporary exception in a maintainer-approved issue with its scope, reason, owner and expiry date. Remove it by that date or when the fix is available, whichever comes first.
