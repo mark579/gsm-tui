@@ -50,6 +50,8 @@ Start with `go run . --readonly`. This blocks writes but still allows reading an
 
 **Before editing**, check your editor plugins and backups. Add version opens a temporary file in `/dev/shm` using `$VISUAL`, `$EDITOR`, or `vi`. The grid shows the newest enabled version. Google's `latest` alias points to the newest created version, even when disabled.
 
+**Clipboard cleanup is best effort.** After 30 seconds or on normal quit, the app compares the current entry with the copied value by hash. A different entry is left alone. If the helper cannot read or clear the clipboard, the app reports that cleanup is unverified. Reading and clearing are separate operations. Forced termination can prevent cleanup, and clearing cannot recall copies in clipboard history or synced devices.
+
 ## Development
 
 Run `nix develop path:.`, then `make check` for lint, race tests, and terminal tests. Use `make e2e` for just the demo workflows in private tmux sessions. These tests do not cover Google IAM or organization policies. See [DESIGN.md](DESIGN.md) for details.
@@ -58,7 +60,7 @@ Run `nix develop path:.`, then `make check` for lint, race tests, and terminal t
 
 On Linux with user namespaces and tracing enabled, run `nix develop path:. -c make offline`. The build may download dependencies. The terminal tests then run in a fresh network namespace with a scripted editor and clipboard. CI runs the same tests on Ubuntu.
 
-The suite checks two things independently. The demo must complete all six workflows offline. It must also avoid IPv4 and IPv6 socket attempts, including failed ones. `strace` follows the demo and test helpers. A separate control opens a UDP socket without sending data to verify detection.
+The suite checks two things independently. The demo must complete all demo workflows offline. It must also avoid IPv4 and IPv6 socket attempts, including failed ones. `strace` follows the demo and test helpers. A separate control opens a UDP socket without sending data to verify detection.
 
 `make lint` checks direct imports of Go networking and Google client packages outside `internal/gsm` and tests the rule. It excludes test files and cannot constrain transitive dependencies or external programs. These checks do not establish where the live client or your own editor connects.
 

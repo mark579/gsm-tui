@@ -243,10 +243,10 @@ func (m Model) statusLine(rows []row) string {
 	env, st := m.envs[m.cursorCol], m.states[m.cursorCol]
 	switch {
 	case st.err != nil:
-		left = m.styles.err.Render(fmt.Sprintf("✗ %s (%s): %v", env.Name, env.Project, st.err))
+		left = m.styles.err.Render(fmt.Sprintf("✗ %s (%s): %s", env.Name, env.Project, errCode(st.err)))
 	case len(rows) > 0 && rows[m.cursorRow].cells[m.cursorCol].kind == cellError:
 		r := rows[m.cursorRow]
-		left = m.styles.err.Render(fmt.Sprintf("✗ %s in %s: %v", r.name, env.Name, r.cells[m.cursorCol].err))
+		left = m.styles.err.Render(fmt.Sprintf("✗ %s in %s: %s", r.name, env.Name, errCode(r.cells[m.cursorCol].err)))
 	default:
 		ctx := env.Name + " · " + env.Project
 		if env.Protected {
@@ -302,8 +302,7 @@ func (m Model) emptyText() string {
 	}
 }
 
-// errCode is a short label for a header or cell; the status line shows the
-// full error.
+// errCode returns a status category because upstream descriptions can quote request data.
 func errCode(err error) string {
 	if s, ok := status.FromError(err); ok && s.Code() != codes.Unknown {
 		switch s.Code() {

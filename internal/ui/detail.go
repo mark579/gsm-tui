@@ -514,7 +514,7 @@ func (m Model) revealBody() ([]string, string) {
 	case st.loading:
 		return []string{m.loadingLine("reading…")}, ctx
 	case st.err != nil:
-		return []string{"   " + m.styles.err.Render("✗ "+st.err.Error())}, ctx
+		return []string{"   " + m.styles.err.Render("✗ "+errCode(st.err))}, ctx
 	case !st.shown:
 		return []string{"   " + m.styles.bold.Render("••••••••")}, ctx + " · press v to show"
 	}
@@ -543,7 +543,7 @@ func (m Model) versionsBody() ([]string, string) {
 	case st.loading:
 		return []string{m.loadingLine("listing versions…")}, ctx
 	case st.err != nil:
-		return []string{"   " + m.styles.err.Render("✗ "+st.err.Error())}, ctx
+		return []string{"   " + m.styles.err.Render("✗ "+errCode(st.err))}, ctx
 	case len(st.versions) == 0:
 		return []string{"   " + m.styles.dim.Render("no versions")}, ctx
 	}

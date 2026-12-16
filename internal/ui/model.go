@@ -34,7 +34,7 @@ type Clipboard interface {
 	Write(v []byte) error
 	// ClearIf clears the clipboard only if it still holds the value with
 	// this SHA-256.
-	ClearIf(sum [sha256.Size]byte) error
+	ClearIf(sum [sha256.Size]byte) (bool, error)
 }
 
 // Deps are the model's collaborators.
@@ -79,6 +79,7 @@ type envLoadedMsg struct {
 // pendingCopy is a value on the clipboard awaiting clearing. Only its hash is
 // kept.
 type pendingCopy struct {
+	seq     int
 	sum     [sha256.Size]byte
 	label   string
 	expires time.Time
@@ -86,13 +87,15 @@ type pendingCopy struct {
 
 type (
 	copyMsg struct {
-		label string
-		sum   [sha256.Size]byte
-		err   error
+		pending *pendingCopy
+		err     error
 	}
 	copyTickMsg    struct{}
-	copyClearedMsg struct{ err error }
-	flashMsg       struct{ until time.Time }
+	copyClearedMsg struct {
+		cleared bool
+		err     error
+	}
+	flashMsg struct{ until time.Time }
 )
 
 // flash is a short-lived status-line message.
@@ -132,8 +135,10 @@ type Model struct {
 	review   *reviewState
 	edit     *editState // the editor is open; set only on the grid
 
-	copied *pendingCopy
-	flash  flash
+	copies   *copySession
+	lastCopy int
+	copied   *pendingCopy
+	flash    flash
 
 	keys    keyMap
 	help    help.Model
@@ -155,6 +160,7 @@ func New(envs []config.Env, deps Deps) Model {
 	fi := textinput.New()
 	fi.Prompt = "/"
 	m := Model{
+		copies:  &copySession{},
 		deps:    deps,
 		envs:    envs,
 		filter:  fi,
@@ -183,10 +189,7 @@ func (m Model) Close() error {
 	if m.edit != nil && m.edit.session != nil {
 		m.edit.session.Remove()
 	}
-	if m.copied == nil || m.deps.Clipboard == nil {
-		return nil
-	}
-	return m.deps.Clipboard.ClearIf(m.copied.sum)
+	return m.copies.close(m.deps.Clipboard)
 }
 
 func (m *Model) setStyles(s styles) {
@@ -277,8 +280,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copyTickMsg:
 		return m.copyTick()
 	case copyClearedMsg:
+		if m.copied != nil {
+			return m, nil
+		}
 		if msg.err != nil {
-			return m.setFlash("could not clear clipboard: "+msg.err.Error(), true)
+			return m.setFlash("clipboard cleanup unverified", true)
+		}
+		if !msg.cleared {
+			return m.setFlash("clipboard changed, left untouched", false)
 		}
 		return m.setFlash("clipboard cleared", false)
 	case flashMsg:
@@ -472,29 +481,33 @@ func (m Model) startCopy() (tea.Model, tea.Cmd) {
 	r, c, _ := m.selected()
 	env := m.envs[m.cursorCol]
 	label := fmt.Sprintf("%s (%s v%d)", r.name, env.Name, c.version.Number)
-	client, clip := m.deps.Client, m.deps.Clipboard
+	m.seq++
+	pending := &pendingCopy{seq: m.seq, label: label}
+	client, clip, copies := m.deps.Client, m.deps.Clipboard, m.copies
 	project, name, version := env.Project, r.name, c.version.Number
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 		defer cancel()
 		v, err := client.Access(ctx, project, name, version)
 		if err != nil {
-			return copyMsg{label: label, err: err}
+			return copyMsg{pending: pending, err: err}
 		}
 		defer clear(v)
-		if err := clip.Write(v); err != nil {
-			return copyMsg{label: label, err: err}
-		}
-		return copyMsg{label: label, sum: sha256.Sum256(v)}
+		return copies.write(clip, pending, v)
 	}
 }
 
 func (m Model) copyDone(msg copyMsg) (tea.Model, tea.Cmd) {
-	if msg.err != nil {
-		return m.setFlash("copy failed: "+msg.err.Error(), true)
+	if msg.pending.seq <= m.lastCopy {
+		return m, nil
 	}
-	restart := m.copied == nil // a tick loop is already running otherwise
-	m.copied = &pendingCopy{sum: msg.sum, label: msg.label, expires: m.deps.Now().Add(copyLifetime)}
+	if msg.err != nil {
+		return m.setFlash("copy failed: "+errCode(msg.err), true)
+	}
+	m.lastCopy = msg.pending.seq
+	restart := m.copied == nil
+	m.copied = msg.pending
+	m.copied.expires = m.deps.Now().Add(copyLifetime)
 	if !restart {
 		return m, nil
 	}
@@ -512,7 +525,7 @@ func (m Model) copyTick() (tea.Model, tea.Cmd) {
 	if m.deps.Now().Before(m.copied.expires) {
 		return m, copyTick()
 	}
-	sum, clip := m.copied.sum, m.deps.Clipboard
+	pending, clip, copies := m.copied, m.deps.Clipboard, m.copies
 	m.copied = nil
-	return m, func() tea.Msg { return copyClearedMsg{err: clip.ClearIf(sum)} }
+	return m, func() tea.Msg { return copies.expire(clip, pending) }
 }

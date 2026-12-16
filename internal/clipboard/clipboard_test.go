@@ -86,31 +86,30 @@ func TestWriteAndClearIf(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := readBoard(t, board); got != "test-value" {
-		t.Fatalf("board = %q", got)
+		t.Fatal("board mismatch")
 	}
 
 	// Someone copied something else since: leave it.
 	if err := tool.Write([]byte("newer")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tool.ClearIf(sha256.Sum256([]byte("test-value"))); err != nil {
-		t.Fatal(err)
+	if cleared, err := tool.ClearIf(sha256.Sum256([]byte("test-value"))); err != nil || cleared {
+		t.Fatal("expected changed clipboard")
 	}
 	if got := readBoard(t, board); got != "newer" {
-		t.Fatalf("ClearIf cleared someone else's copy: board = %q", got)
+		t.Fatal("ClearIf cleared someone else's copy: board mismatch")
 	}
 
 	// Still ours: clear it.
-	if err := tool.ClearIf(sha256.Sum256([]byte("newer"))); err != nil {
-		t.Fatal(err)
+	if cleared, err := tool.ClearIf(sha256.Sum256([]byte("newer"))); err != nil || !cleared {
+		t.Fatal("expected clear to succeed")
 	}
 	if got := readBoard(t, board); got != "" {
-		t.Fatalf("board = %q, want empty", got)
+		t.Fatal("board should be empty")
 	}
 
-	// Empty, unreadable clipboard: nothing to do, no error.
-	if err := tool.ClearIf(sha256.Sum256(nil)); err != nil {
-		t.Errorf("ClearIf on empty clipboard = %v", err)
+	if cleared, err := tool.ClearIf(sha256.Sum256(nil)); err == nil || cleared {
+		t.Fatal("expected unverified status for unreadable clipboard")
 	}
 }
 
@@ -124,6 +123,6 @@ func TestClearWithoutClearCommandWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := readBoard(t, board); got != "" {
-		t.Errorf("board = %q, want empty", got)
+		t.Error("board should be empty")
 	}
 }

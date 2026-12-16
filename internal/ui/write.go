@@ -140,7 +140,7 @@ func (m Model) editValue(msg editValueMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.err != nil {
 		m.edit = nil
-		return m.setFlash("add version: read current value: "+msg.err.Error(), true)
+		return m.setFlash("add version: read current value: "+errCode(msg.err), true)
 	}
 	s, err := editor.Prepare(m.deps.EditDir, msg.value)
 	if err != nil {
@@ -590,7 +590,7 @@ func (m Model) reviewBody() ([]string, string) {
 	case st.busy:
 		status = m.spinner.View() + " writing…"
 	case st.err != nil:
-		status = m.styles.err.Render("✗ " + st.err.Error())
+		status = m.styles.err.Render("✗ write failed: " + errCode(st.err))
 	case prot && !st.canConfirm(prot):
 		status = "protected environment: type the secret name to enable Confirm"
 	default:

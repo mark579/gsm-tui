@@ -95,20 +95,24 @@ func (t Tool) Clear() error {
 	return run(t.clear, nil, nil)
 }
 
-// ClearIf empties the clipboard only if it still holds the value whose
-// SHA-256 is sum, so a newer copy by the user survives. An unreadable or empty
-// clipboard is left alone.
-func (t Tool) ClearIf(sum [sha256.Size]byte) error {
+// ClearIf returns true only when the matching entry was cleared. A changed
+// entry is left alone. If the helper cannot read the clipboard, report that
+// cleanup is unverified without echoing its output.
+func (t Tool) ClearIf(sum [sha256.Size]byte) (bool, error) {
 	var out bytes.Buffer
-	if err := run(t.read, nil, &out); err != nil {
-		return nil // nothing readable means nothing of ours to clear
-	}
+	err := run(t.read, nil, &out)
 	current := out.Bytes()
 	defer clear(current)
-	if sha256.Sum256(current) != sum {
-		return nil
+	if err != nil {
+		return false, errors.New("clipboard contents could not be verified")
 	}
-	return t.Clear()
+	if sha256.Sum256(current) != sum {
+		return false, nil
+	}
+	if err := t.Clear(); err != nil {
+		return false, errors.New("clipboard helper failed to clear the entry")
+	}
+	return true, nil
 }
 
 // run executes argv with stdin. Without stdout capture the child's output goes
