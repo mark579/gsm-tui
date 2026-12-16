@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"path"
+	"sort"
 	"strconv"
 
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
@@ -64,11 +66,30 @@ func (g *GCP) ListSecrets(ctx context.Context, project string) ([]Secret, error)
 }
 
 func (g *GCP) latestEnabled(ctx context.Context, project, secret string) (*Version, error) {
+	versions, err := g.listVersions(ctx, project, secret, "state:ENABLED")
+	if err != nil {
+		return nil, err
+	}
+	if len(versions) == 0 {
+		return nil, nil
+	}
+	return &versions[0], nil
+}
+
+// ListVersions implements Client.
+func (g *GCP) ListVersions(ctx context.Context, project, secret string) ([]Version, error) {
+	return g.listVersions(ctx, project, secret, "")
+}
+
+// listVersions lists versions matching filter, sorted by number, highest
+// first. Among enabled versions the highest number is what Secret Manager
+// resolves "latest" to.
+func (g *GCP) listVersions(ctx context.Context, project, secret, filter string) ([]Version, error) {
 	it := g.c.ListSecretVersions(ctx, &secretmanagerpb.ListSecretVersionsRequest{
-		Parent: "projects/" + project + "/secrets/" + secret,
-		Filter: "state:ENABLED",
+		Parent: secretName(project, secret),
+		Filter: filter,
 	})
-	var versions []*secretmanagerpb.SecretVersion
+	var pbs []*secretmanagerpb.SecretVersion
 	for {
 		v, err := it.Next()
 		if errors.Is(err, iterator.Done) {
@@ -77,24 +98,56 @@ func (g *GCP) latestEnabled(ctx context.Context, project, secret string) (*Versi
 		if err != nil {
 			return nil, fmt.Errorf("list versions of %s in %s: %w", secret, project, err)
 		}
-		versions = append(versions, v)
+		pbs = append(pbs, v)
 	}
-	return highest(versions)
+	return toVersions(pbs)
 }
 
-// highest returns the version with the largest number, which is what
-// Secret Manager resolves "latest" to among enabled versions. It returns nil
-// for an empty list.
-func highest(versions []*secretmanagerpb.SecretVersion) (*Version, error) {
-	var latest *Version
-	for _, v := range versions {
+// Access implements Client. It verifies the payload checksum when Secret
+// Manager provides one.
+func (g *GCP) Access(ctx context.Context, project, secret string, version int) ([]byte, error) {
+	resp, err := g.c.AccessSecretVersion(ctx, &secretmanagerpb.AccessSecretVersionRequest{
+		Name: fmt.Sprintf("%s/versions/%d", secretName(project, secret), version),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read %s v%d in %s: %w", secret, version, project, err)
+	}
+	data := resp.GetPayload().GetData()
+	if want := resp.GetPayload().DataCrc32C; want != nil {
+		if got := int64(crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli))); got != *want {
+			return nil, fmt.Errorf("read %s v%d in %s: payload checksum mismatch", secret, version, project)
+		}
+	}
+	return data, nil
+}
+
+func secretName(project, secret string) string {
+	return "projects/" + project + "/secrets/" + secret
+}
+
+// toVersions converts API versions, sorted by number, highest first.
+func toVersions(pbs []*secretmanagerpb.SecretVersion) ([]Version, error) {
+	out := make([]Version, 0, len(pbs))
+	for _, v := range pbs {
 		n, err := strconv.Atoi(path.Base(v.GetName()))
 		if err != nil {
 			return nil, fmt.Errorf("unexpected version name %q", v.GetName())
 		}
-		if latest == nil || n > latest.Number {
-			latest = &Version{Number: n, Created: v.GetCreateTime().AsTime()}
-		}
+		out = append(out, Version{Number: n, State: toState(v.GetState()), Created: v.GetCreateTime().AsTime()})
 	}
-	return latest, nil
+	sort.Slice(out, func(i, j int) bool { return out[i].Number > out[j].Number })
+	return out, nil
+}
+
+func toState(s secretmanagerpb.SecretVersion_State) State {
+	switch s {
+	case secretmanagerpb.SecretVersion_ENABLED:
+		return StateEnabled
+	case secretmanagerpb.SecretVersion_DISABLED:
+		return StateDisabled
+	case secretmanagerpb.SecretVersion_DESTROYED:
+		return StateDestroyed
+	default:
+		return 0
+	}
 }

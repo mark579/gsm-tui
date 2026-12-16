@@ -167,6 +167,29 @@ toggle.
 Compare values, Diff keys. Still no writes. This is where the value-handling safety
 rules (alternate screen, clearing on navigation and exit, no logging) get exercised.
 
+Phase 2 details (decided 2026-12-15):
+
+- Value-reading actions fetch the exact version the cell shows (`vN`), not "latest",
+  so what is on screen is what gets read.
+- **Reveal, Versions, Compare values, Diff keys** are full-screen views with a
+  breadcrumb title (`gsm-tui › name › env vN`); `esc` returns to the grid.
+- **Reveal** opens masked (`••••••••`, fixed length so the length does not leak);
+  `v` shows the value, arrow keys scroll it, any other key closes the view and drops
+  the value. Control characters in a value are replaced before display so a secret
+  cannot inject terminal escape sequences; non-UTF-8 values show as
+  "binary, N bytes" and are never displayed.
+- **Copy** uses the platform clipboard tool: `wl-copy --sensitive` on Wayland
+  (clipboard managers skip it), `xclip`/`xsel` on X11, `pbcopy` on macOS. If none is
+  found, Copy is disabled and says what to install. OSC 52 (terminal clipboard over
+  SSH) is not in v1. The status line counts down; at 30 seconds, or on quit if
+  sooner, the clipboard is cleared, but only if it still holds the copied value
+  (compared by hash; the app does not keep the value after copying).
+- **Compare values** groups environments by equal values ("dev, staging: same";
+  "prod: different") using hashes held in memory. Never shows values or hashes.
+- **Diff keys** parses each environment's value as a JSON object (top-level keys) or
+  dotenv, and shows a key × environment matrix of present/missing. Parse failures say
+  "not JSON or dotenv" without quoting any part of the value.
+
 **Phase 3 — Writes.** The confirmation screen (typed secret name for `protected`
 environments), then Add version (`$EDITOR` in `/dev/shm`), Promote, Roll back, Disable.
 
