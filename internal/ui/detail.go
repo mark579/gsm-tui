@@ -408,6 +408,16 @@ func (m Model) detailBodyHeight() int {
 	return max(1, m.height-detailFixedLines-lipgloss.Height(m.detailFooter()))
 }
 
+// reviewLayout uses the same wrapped lines for rendering and input gating.
+func (m Model) reviewLayout() ([]string, string, bool) {
+	body, status := m.reviewBody()
+	lines := strings.Split(ansi.Hardwrap(strings.Join(body, "\n"), max(1, m.width), true), "\n")
+	if len(lines) > m.detailBodyHeight() || m.width < lipgloss.Width(body[len(body)-1]) {
+		return []string{truncate("Resize terminal to review", m.width)}, "Confirmation disabled · esc cancels", false
+	}
+	return lines, status, true
+}
+
 func (m Model) renderDetail() string {
 	var crumbs []string
 	var body []string
@@ -434,7 +444,7 @@ func (m Model) renderDetail() string {
 	case screenReview:
 		st := m.review
 		crumbs = []string{st.secret, m.envs[st.env].Name, "review"}
-		body, status = m.reviewBody()
+		body, status, _ = m.reviewLayout()
 	case screenGrid:
 	}
 
@@ -537,7 +547,6 @@ func (m Model) versionsBody() ([]string, string) {
 	case len(st.versions) == 0:
 		return []string{"   " + m.styles.dim.Render("no versions")}, ctx
 	}
-	latest := latestEnabled(st.versions)
 	header := fmt.Sprintf("   %-9s %-11s %-18s %-6s", "VERSION", "STATE", "CREATED", "AGE")
 	body := []string{m.styles.header.Render(header), m.styles.rule.Render("   " + strings.Repeat("─", lipgloss.Width(header)-3))}
 	h := m.detailBodyHeight() - len(body)
@@ -546,7 +555,7 @@ func (m Model) versionsBody() ([]string, string) {
 		created := v.Created.Local().Format("2006-01-02 15:04")
 		line := fmt.Sprintf("%-9s %-11s %-18s %-6s", "v"+strconv.Itoa(v.Number), v.State, created, age(m.deps.Now().Sub(v.Created)))
 		tag := ""
-		if v.Number == latest {
+		if i == 0 {
 			tag = "latest"
 		}
 		switch {

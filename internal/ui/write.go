@@ -69,6 +69,7 @@ type reviewState struct {
 
 	src, srcVersion int // Promote
 	version         int // Roll back, Disable
+	latest          bool
 	warn            string
 
 	name    textinput.Model // typed secret name, protected environments only
@@ -86,7 +87,6 @@ type (
 	editResultMsg struct {
 		seq     int
 		payload []byte
-		trimmed bool
 		err     error
 	}
 	writeDoneMsg struct {
@@ -162,8 +162,7 @@ func finishEdit(seq int, s *editor.Session) func(error) tea.Msg {
 		if ferr != nil {
 			return editResultMsg{seq: seq, err: ferr}
 		}
-		b, trimmed := editor.TrimNewline(b)
-		return editResultMsg{seq: seq, payload: b, trimmed: trimmed}
+		return editResultMsg{seq: seq, payload: b}
 	}
 }
 
@@ -176,18 +175,20 @@ func (m Model) editResult(msg editResultMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.edit = nil
+	payload, trimmed := editor.TrimNewline(msg.payload)
 	switch {
 	case msg.err != nil:
 		return m.setFlash("add version: "+msg.err.Error(), true)
-	case len(msg.payload) == 0:
+	case len(payload) == 0:
+		values.Zero(msg.payload)
 		return m.setFlash("nothing saved: the value is empty", false)
-	case sha256.Sum256(msg.payload) == st.sum:
+	case sha256.Sum256(msg.payload) == st.sum || (trimmed && sha256.Sum256(payload) == st.sum):
 		values.Zero(msg.payload)
 		return m.setFlash("nothing saved: the value is unchanged", false)
 	}
 	return m.openReview(reviewState{
 		action: actAdd, from: screenGrid, secret: st.secret, env: st.env,
-		payload: msg.payload, trimmed: msg.trimmed,
+		payload: payload, trimmed: trimmed,
 	})
 }
 
@@ -259,17 +260,8 @@ func (m Model) versionActions() (rollback, disable bool) {
 	if v.State != gsm.StateEnabled {
 		return false, false
 	}
-	return v.Number != latestEnabled(st.versions), true
-}
-
-func latestEnabled(vs []gsm.Version) int {
-	latest := 0
-	for _, v := range vs {
-		if v.State == gsm.StateEnabled && v.Number > latest {
-			latest = v.Number
-		}
-	}
-	return latest
+	// ListVersions is newest first. The latest alias includes disabled versions.
+	return st.cursor != 0, true
 }
 
 func (m Model) openVersionWrite(a writeAction) (tea.Model, tea.Cmd) {
@@ -283,8 +275,12 @@ func (m Model) openVersionWrite(a writeAction) (tea.Model, tea.Cmd) {
 				enabled++
 			}
 		}
+		rs.latest = st.cursor == 0
+		if rs.latest {
+			rs.warn = `Reads of "latest" will fail. There is no fallback.`
+		}
 		if enabled == 1 {
-			rs.warn = "this is the only enabled version: \"latest\" will stop resolving and readers will fail"
+			rs.warn = strings.TrimSpace("This is the only enabled version. " + rs.warn)
 		}
 	}
 	return m.openReview(rs)
@@ -319,10 +315,14 @@ func (m Model) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if st.busy {
 		return m, nil // the write is in flight; ctrl+c is handled earlier
 	}
+	if msg.String() == "esc" {
+		return m.closeReview(), nil
+	}
+	if _, _, fits := m.reviewLayout(); !fits {
+		return m, nil
+	}
 	prot := m.protected(st.env)
 	switch s := msg.String(); {
-	case s == "esc":
-		return m.closeReview(), nil
 	case s == "tab" || s == "shift+tab":
 		st.confirm = !st.confirm
 		return m, nil
@@ -409,9 +409,7 @@ func copyVersion(client gsm.Client, src, dst, secret string, version int, create
 	}
 	defer values.Zero(v)
 	if create {
-		// Someone may have created it since the grid loaded; adding a
-		// version is still what the user reviewed.
-		if err := client.CreateSecret(ctx, dst, secret); err != nil && status.Code(err) != codes.AlreadyExists {
+		if err := client.CreateSecret(ctx, dst, secret); err != nil {
 			return gsm.Version{}, fmt.Errorf("create secret: %w", err)
 		}
 	}
@@ -427,6 +425,12 @@ func (m Model) writeDone(msg writeDoneMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if msg.err != nil {
+		if st.create && status.Code(msg.err) == codes.AlreadyExists {
+			m = m.closeReview()
+			reload := m.reloadEnv(st.env)
+			next, flash := m.setFlash(fmt.Sprintf("Secret already exists in %s. Review promotion again.", m.envs[st.env].Name), true)
+			return next, tea.Batch(reload, flash)
+		}
 		st.busy, st.err = false, msg.err
 		return m, nil
 	}
@@ -458,8 +462,8 @@ func (m Model) writeSummary(st *reviewState, v gsm.Version) string {
 		return fmt.Sprintf("rolled back %s in %s: v%d is now v%d", st.secret, env, st.version, v.Number)
 	default:
 		text := fmt.Sprintf("disabled %s v%d in %s", st.secret, st.version, env)
-		if st.warn != "" {
-			text += "; latest no longer resolves"
+		if st.latest {
+			text += "; reads of latest now fail"
 		}
 		return text
 	}

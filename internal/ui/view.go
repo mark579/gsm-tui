@@ -277,7 +277,7 @@ func (m Model) footer() string {
 		return " " + m.filter.View() + "   " + m.help.ShortHelpView(m.keys.filterShortHelp())
 	}
 	if m.help.ShowAll {
-		legend := m.styles.dim.Render("● gap   * protected   vN latest enabled version   age since it was created")
+		legend := m.styles.dim.Render("● gap   * protected   vN newest enabled version   age since it was created")
 		return indent(m.help.FullHelpView(m.keys.gridFullHelp())) + "\n\n " + legend
 	}
 	return " " + m.help.ShortHelpView(m.keys.gridShortHelp())

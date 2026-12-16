@@ -93,9 +93,9 @@ All actions apply to the selected cell.
 | Compare values | For the selected row, report which environments hold identical values. Never shows values. |
 | Diff keys | For the selected row, parse each environment's value as dotenv or JSON and show which key names each has. Never shows values. |
 
-Roll back re-adds the old payload instead of disabling newer versions because Secret
-Manager has no pinning: "latest" is the highest enabled version. Re-adding keeps history
-linear and leaves the newer version inspectable.
+Secret Manager's "latest" alias points to the newest created version, even if
+disabled. The grid shows the newest enabled version. Roll back copies the selected
+payload into a new version so readers using "latest" can access it again.
 
 Destroying versions is deliberately absent from v1; it is irreversible.
 
@@ -203,11 +203,11 @@ Phase 3 details (decided 2026-12-16):
 - **Review screen** before every write. It names the action, environment, project and
   secret, and says "create secret" vs "add version". Focus starts on Cancel; `esc`
   cancels. For `protected` environments Confirm stays disabled until the secret name
-  is typed exactly.
+  is typed exactly. Confirmation is blocked if the full review cannot fit.
 - **Add version** (`a`) works on cells whose secret exists. The temp file is prefilled
   with the cell's current value (empty if none), so dotenv/JSON documents can be
-  edited in place. One trailing newline is stripped (editors add one), and the review
-  says so. An unchanged or empty result saves nothing.
+  edited in place. Unmodified files are ignored. For edits, one trailing newline
+  is stripped and the review says so. An unchanged or empty result saves nothing.
 - **Editor safety.** The temp file is in `/dev/shm`, mode 0600, removed when the
   editor exits, including on error. A run killed while its editor is open cannot
   clean up, so temp file names carry the process ID and the next start removes
@@ -217,11 +217,13 @@ Phase 3 details (decided 2026-12-16):
   viminfo/ShaDa. Other editors are not hardened; GUI editors with hot-exit backups
   (e.g. VS Code) are not safe for secrets. `$VISUAL`, then `$EDITOR`, then `vi`.
 - **Promote** (`p`) picks a target environment, then reviews. The value is read and
-  written inside one command and never held in the model.
+  written inside one command and never held in the model. If the target already
+  exists when creating it, refresh the column and require a new review.
 - **Roll back** (`b`) and **Disable** (`x`) act on the version selected in the
   Versions screen. Roll back needs an enabled version that is not already latest
   (disabled versions cannot be read). Disabling the last enabled version is allowed,
-  with a warning that "latest" will stop resolving.
+  with a warning. Disabling the newest version always warns that reads through
+  "latest" will fail, even when earlier versions are enabled.
 - After a write, the affected column reloads and the status line reports the new
   version.
 

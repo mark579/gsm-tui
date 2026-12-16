@@ -82,8 +82,7 @@ func (g *GCP) ListVersions(ctx context.Context, project, secret string) ([]Versi
 }
 
 // listVersions lists versions matching filter, sorted by number, highest
-// first. Among enabled versions the highest number is what Secret Manager
-// resolves "latest" to.
+// first. The unfiltered first version is the "latest" alias regardless of state.
 func (g *GCP) listVersions(ctx context.Context, project, secret, filter string) ([]Version, error) {
 	it := g.c.ListSecretVersions(ctx, &secretmanagerpb.ListSecretVersionsRequest{
 		Parent: secretName(project, secret),

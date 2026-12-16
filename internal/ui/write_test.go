@@ -274,7 +274,7 @@ func TestRollBack(t *testing.T) {
 func TestDisableLastEnabledVersionWarns(t *testing.T) {
 	h, f := writable(t)
 	h.to("api-key", 0).act(enter).press(keys("x")...)
-	mustContain(t, h.text(), "Disable version", "disable v4", `"latest" will stop resolving`)
+	mustContain(t, h.text(), "Disable version", "disable v4", `Reads of "latest" will fail`)
 	h.press(esc)
 	if h.m.screen != screenVersions {
 		t.Fatal("esc did not return to the versions screen")
@@ -283,7 +283,7 @@ func TestDisableLastEnabledVersionWarns(t *testing.T) {
 	if _, err := f.Access(context.Background(), "p-dev", "api-key", 4); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("v4 still readable: %v", err)
 	}
-	mustContain(t, h.text(), "✓ disabled api-key v4 in dev; latest no longer resolves")
+	mustContain(t, h.text(), "✓ disabled api-key v4 in dev; reads of latest now fail")
 }
 
 // failingWrites is a Fake whose writes are denied.
@@ -306,5 +306,81 @@ func TestWriteFailureStaysOnReview(t *testing.T) {
 	h.press(esc)
 	if strings.Trim(string(held), "\x00") != "" {
 		t.Errorf("payload not zeroed: %q", held)
+	}
+}
+
+func TestUnchangedEditorPreservesExistingNewline(t *testing.T) {
+	for _, value := range []string{"original\n", "original\r\n"} {
+		h, f := writable(t)
+		f.Put("p-dev", "sftp-host-key", gsm.FakeVersion{State: gsm.StateEnabled, Payload: []byte(value)})
+		h.to("sftp-host-key", 0).edit(t, value, value, nil)
+		mustContain(t, h.text(), "nothing saved: the value is unchanged")
+		if h.m.review != nil {
+			t.Fatal("unchanged file opened a review")
+		}
+	}
+}
+
+func TestPromoteConcurrentCreationRequiresNewReview(t *testing.T) {
+	h, f := writable(t)
+	h.to("sftp-host-key", 0).press(keys("p")...).press(down, enter)
+	f.Put("p-prd", "sftp-host-key", gsm.FakeVersion{State: gsm.StateEnabled, Payload: []byte("other")})
+	h.press(keys("sftp-host-key")...).press(tab).act(enter)
+	if h.m.screen != screenGrid || !h.m.states[2].loading || h.m.review != nil {
+		t.Fatal("expected stale review to close and prod to reload")
+	}
+	mustContain(t, h.text(), "Secret already exists in prod")
+	vs, err := f.ListVersions(t.Context(), "p-prd", "sftp-host-key")
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("unexpected destination versions: %v, %v", vs, err)
+	}
+	h.m = update(h.m, h.m.load(2, h.m.gen)())
+	h.to("sftp-host-key", 0).press(keys("p")...).press(down, enter)
+	mustContain(t, h.text(), "add a new version")
+	if h.m.review.canConfirm(true) || h.m.review.confirm {
+		t.Fatal("new review retained previous confirmation")
+	}
+}
+
+func TestReviewRequiresVisibleControls(t *testing.T) {
+	h, _ := writable(t)
+	h.to("api-key", 0).act(enter).press(keys("x")...).press(tab)
+	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 10}, {Width: 20, Height: 30}, {Width: 40, Height: 16}} {
+		h.m = update(h.m, size)
+		mustContain(t, h.text(), "Resize terminal")
+		if _, cmd := h.m.Update(enter); cmd != nil {
+			t.Fatal("hidden Confirm started a write")
+		}
+	}
+	h.m = update(h.m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	mustContain(t, h.text(), "[ Confirm ]")
+	if _, cmd := h.m.Update(enter); cmd == nil {
+		t.Fatal("confirmation blocked after resizing")
+	}
+}
+
+func TestDisableNewestAndRestoreOlderVersion(t *testing.T) {
+	h, f := writable(t)
+	f.Put("p-dev", "api-key",
+		gsm.FakeVersion{State: gsm.StateEnabled, Payload: []byte("first")},
+		gsm.FakeVersion{State: gsm.StateEnabled, Payload: []byte("second")})
+	h.to("api-key", 0).act(enter).press(keys("x")...)
+	mustContain(t, h.text(), `Reads of "latest" will fail`)
+	mustNotContain(t, h.text(), "only enabled version")
+	h.press(tab).act(enter)
+	h.m = update(h.m, h.m.load(0, h.m.gen)())
+	h.press(esc).to("api-key", 0).act(enter)
+	mustContain(t, h.text(), "disabled")
+	for line := range strings.SplitSeq(h.text(), "\n") {
+		if strings.Contains(line, "disabled") {
+			mustContain(t, line, "v2", "latest")
+		}
+	}
+	h.press(down).press(keys("x")...)
+	mustContain(t, h.text(), "only enabled version")
+	mustNotContain(t, h.text(), "will fail")
+	h.press(esc).press(keys("b")...).press(tab).act(enter)
+	if got := access(t, f, "p-dev", "api-key", 3); got != "first" {
+		t.Fatalf("restored %q", got)
 	}
 }
