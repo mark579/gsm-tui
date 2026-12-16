@@ -15,7 +15,7 @@
           version = self.shortRev or "dirty";
           src = self;
           # Update when go.sum changes: set to lib.fakeHash, build, paste the "got:" hash.
-          vendorHash = "sha256-2sFH9BexPa2GBY69WUNxR8ZDcxggUX0EaI4rbeXZLzk=";
+          vendorHash = "sha256-Ys0amN+cPCc2KiJO8zOZcgb6/5oUZZ5ywb9Ua16C0Z0=";
           subPackages = [ "." ];
           ldflags = [ "-s" "-w" ];
         };
