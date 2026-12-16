@@ -44,7 +44,7 @@
             tmux
             lefthook
             actionlint
-          ];
+          ] ++ lib.optionals stdenv.hostPlatform.isLinux [ strace util-linux ];
           shellHook = ''
             if [ -d .git ]; then lefthook install >/dev/null 2>&1 || true; fi
           '';

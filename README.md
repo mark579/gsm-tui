@@ -54,6 +54,14 @@ Start with `go run . --readonly`. This blocks writes but still allows reading an
 
 Run `nix develop path:.`, then `make check` for lint, race tests, and terminal tests. Use `make e2e` for just the demo workflows in private tmux sessions. These tests do not cover Google IAM or organization policies. See [DESIGN.md](DESIGN.md) for details.
 
+### Verify the offline demo
+
+On Linux with user namespaces and tracing enabled, run `nix develop path:. -c make offline`. The build may download dependencies. The terminal tests then run in a fresh network namespace with a scripted editor and clipboard. CI runs the same tests on Ubuntu.
+
+The suite checks two things independently. The demo must complete all six workflows offline. It must also avoid IPv4 and IPv6 socket attempts, including failed ones. `strace` follows the demo and test helpers. A separate control opens a UDP socket without sending data to verify detection.
+
+`make lint` checks direct imports of Go networking and Google client packages outside `internal/gsm` and tests the rule. It excludes test files and cannot constrain transitive dependencies or external programs. These checks do not establish where the live client or your own editor connects.
+
 ### Dependency maintenance
 
 The maintainer reviews weekly Dependabot and Nix update PRs and the scheduled CI results. Before merging, verify that both `check` and `vuln` passed for the latest commit. Maintainers enforce this manually while `main` is unprotected. A failed scan, including a tool error, fails CI.

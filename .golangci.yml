@@ -8,6 +8,7 @@ linters:
   enable:
     - bodyclose
     - copyloopvar
+    - depguard
     - errorlint
     - exhaustive
     - gocritic
@@ -23,6 +24,26 @@ linters:
     - unparam
     - usestdlibvars
   settings:
+    depguard:
+      rules:
+        networking:
+          files:
+            - "$all"
+            - "!$test"
+            - "!${base-path}/internal/gsm/*.go"
+          deny:
+            - pkg: "net$"
+              desc: "Keep networking in internal/gsm"
+            - pkg: "net/"
+              desc: "Keep networking in internal/gsm"
+            - pkg: "golang.org/x/net/"
+              desc: "Keep networking in internal/gsm"
+            - pkg: "google.golang.org/grpc$"
+              desc: "Keep gRPC connections in internal/gsm"
+            - pkg: "cloud.google.com/go/secretmanager"
+              desc: "Keep Secret Manager clients in internal/gsm"
+            - pkg: "google.golang.org/api/"
+              desc: "Keep Google API clients in internal/gsm"
     revive:
       rules:
         - name: exported
