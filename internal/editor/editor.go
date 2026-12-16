@@ -1,6 +1,4 @@
-// Package editor edits a secret value in the user's $EDITOR without writing
-// it to disk: the temp file lives on a memory-backed filesystem, is mode
-// 0600, and is removed when editing ends.
+// Package editor edits a secret using a 0600 temporary file in /dev/shm.
 package editor
 
 import (
