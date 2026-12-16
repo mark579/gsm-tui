@@ -6,11 +6,21 @@
   outputs = { self, nixpkgs }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      # Remove this fallback once nixos-unstable includes NixOS/nixpkgs#599489.
+      goFor = pkgs:
+        if pkgs.lib.versionAtLeast pkgs.go.version "1.27.5" then pkgs.go
+        else pkgs.go_1_27.overrideAttrs (final: _: {
+          version = "1.27.5";
+          src = pkgs.fetchurl {
+            url = "https://go.dev/dl/go${final.version}.src.tar.gz";
+            hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
+          };
+        });
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
       packages = forAllSystems (pkgs: {
-        default = pkgs.buildGoModule {
+        default = (pkgs.buildGoModule.override { go = goFor pkgs; }) {
           pname = "gsm-tui";
           version = self.shortRev or "dirty";
           src = self;
@@ -24,7 +34,7 @@
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
-            go
+            (goFor pkgs)
             gopls
             gotools # goimports
             golangci-lint

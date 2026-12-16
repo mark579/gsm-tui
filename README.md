@@ -53,3 +53,9 @@ Start with `go run . --readonly`. This blocks writes but still allows reading an
 ## Development
 
 Run `nix develop path:.`, then `make check` for lint, race tests, and terminal tests. Use `make e2e` for just the demo workflows in private tmux sessions. These tests do not cover Google IAM or organization policies. See [DESIGN.md](DESIGN.md) for details.
+
+### Dependency maintenance
+
+The maintainer reviews weekly Dependabot and Nix update PRs and the scheduled CI results. Before merging, verify that both `check` and `vuln` passed for the latest commit. Maintainers enforce this manually while `main` is unprotected. A failed scan, including a tool error, fails CI.
+
+Track any temporary exception in a maintainer-approved issue with its scope, reason, owner and expiry date. Remove it by that date or when the fix is available, whichever comes first.
