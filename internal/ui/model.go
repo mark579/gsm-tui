@@ -3,35 +3,20 @@ package ui
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/mark579/gsm-tui/internal/config"
 	"github.com/mark579/gsm-tui/internal/gsm"
 )
 
-const (
-	loadTimeout  = 2 * time.Minute
-	maxNameWidth = 48
-	minColWidth  = 14
-	// Lines outside the scrolling body: header, blank, footer status, help.
-	chromeLines = 4
-)
-
-var (
-	headerStyle   = lipgloss.NewStyle().Bold(true)
-	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	gapStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
-	dimStyle      = lipgloss.NewStyle().Faint(true)
-	selectedStyle = lipgloss.NewStyle().Reverse(true)
-)
+const loadTimeout = 2 * time.Minute
 
 // envLoadedMsg carries one environment's list result. gen discards results
 // from before the last refresh.
@@ -49,33 +34,57 @@ type Model struct {
 
 	states []envState
 	gen    int
-	rows   []row // all rows; the view shows filterRows(rows, filter)
+	rows   []row // all rows; the view shows filterRows(rows, ...)
 
 	cursorRow, cursorCol int
-	offset               int // first visible row
+	rowOffset            int // first visible row
+	colOffset            int // first visible environment column
 	width, height        int
 
 	filter    textinput.Model
 	filtering bool
+	gapsOnly  bool
+
+	keys    keyMap
+	help    help.Model
+	spinner spinner.Model
+	styles  styles
 }
 
-// New builds the model. now is injectable for tests.
+// New builds the model with every column loading. now is injectable for
+// tests.
 func New(client gsm.Client, envs []config.Env, now func() time.Time) Model {
 	fi := textinput.New()
 	fi.Prompt = "/"
-	m := Model{client: client, envs: envs, now: now, filter: fi, height: 24, width: 80}
+	m := Model{
+		client:  client,
+		envs:    envs,
+		now:     now,
+		filter:  fi,
+		keys:    newKeyMap(),
+		help:    help.New(),
+		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
+		width:   80,
+		height:  24,
+	}
+	m.setStyles(newStyles(false))
 	m.markLoading()
 	return m
 }
 
 // Init starts the loads New marked as pending. It cannot change the model
 // (value receiver), so all state is set up in New.
-func (m Model) Init() tea.Cmd { return m.loadAll() }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.loadAll(), m.spinner.Tick) }
+
+func (m *Model) setStyles(s styles) {
+	m.styles = s
+	m.help.Styles = s.help
+}
 
 // reload starts a fresh load of every column, discarding in-flight results.
 func (m *Model) reload() tea.Cmd {
 	m.markLoading()
-	return m.loadAll()
+	return tea.Batch(m.loadAll(), m.spinner.Tick)
 }
 
 func (m *Model) markLoading() {
@@ -107,12 +116,35 @@ func (m Model) load(idx, gen int) tea.Cmd {
 	}
 }
 
+func (m Model) anyLoading() bool {
+	for _, st := range m.states {
+		if st.loading {
+			return true
+		}
+	}
+	return false
+}
+
+// Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.clampCursor()
+		m.help.SetWidth(msg.Width)
+		m.clamp()
 		return m, nil
+
+	case tea.ColorProfileMsg:
+		m.setStyles(newStyles(msg.Profile <= colorprofile.Ascii))
+		return m, nil
+
+	case spinner.TickMsg:
+		if !m.anyLoading() {
+			return m, nil // let the tick loop stop
+		}
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
 
 	case envLoadedMsg:
 		if msg.gen != m.gen {
@@ -124,7 +156,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.states[msg.idx] = st
 		m.rows = buildRows(m.states)
-		m.clampCursor()
+		m.clamp()
 		return m, nil
 
 	case tea.KeyPressMsg:
@@ -137,249 +169,94 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "ctrl+c":
+	switch {
+	case msg.String() == "ctrl+c":
 		return m, tea.Quit
-	case "enter":
+	case key.Matches(msg, m.keys.Apply):
 		m.filtering = false
 		m.filter.Blur()
 		return m, nil
-	case "esc":
+	case key.Matches(msg, m.keys.Cancel):
 		m.filtering = false
 		m.filter.Blur()
 		m.filter.SetValue("")
-		m.clampCursor()
+		m.clamp()
 		return m, nil
 	}
 	var cmd tea.Cmd
 	m.filter, cmd = m.filter.Update(msg)
-	m.cursorRow, m.offset = 0, 0
+	m.cursorRow, m.rowOffset = 0, 0
 	return m, cmd
 }
 
 func (m Model) updateGrid(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "q", "ctrl+c":
+	k := m.keys
+	switch {
+	case key.Matches(msg, k.Quit):
 		return m, tea.Quit
-	case "up", "k":
+	case key.Matches(msg, k.Up):
 		m.cursorRow--
-	case "down", "j":
+	case key.Matches(msg, k.Down):
 		m.cursorRow++
-	case "left", "h":
+	case key.Matches(msg, k.Left):
 		m.cursorCol--
-	case "right", "l":
+	case key.Matches(msg, k.Right):
 		m.cursorCol++
-	case "pgup":
+	case key.Matches(msg, k.PageUp):
 		m.cursorRow -= m.bodyHeight()
-	case "pgdown":
+	case key.Matches(msg, k.PageDown):
 		m.cursorRow += m.bodyHeight()
-	case "home", "g":
+	case key.Matches(msg, k.Top):
 		m.cursorRow = 0
-	case "end", "G":
+	case key.Matches(msg, k.Bottom):
 		m.cursorRow = len(m.visibleRows()) - 1
-	case "/":
+	case key.Matches(msg, k.Filter):
 		m.filtering = true
 		return m, m.filter.Focus()
-	case "esc":
-		m.filter.SetValue("")
-	case "r":
+	case key.Matches(msg, k.Gaps):
+		m.gapsOnly = !m.gapsOnly
+		m.cursorRow, m.rowOffset = 0, 0
+	case key.Matches(msg, k.Help):
+		m.help.ShowAll = !m.help.ShowAll
+	case key.Matches(msg, k.Clear):
+		// esc backs out one level at a time and never quits.
+		if m.help.ShowAll {
+			m.help.ShowAll = false
+		} else {
+			m.filter.SetValue("")
+			m.gapsOnly = false
+		}
+	case key.Matches(msg, k.Refresh):
 		cmd := m.reload()
-		m.clampCursor()
+		m.clamp()
 		return m, cmd
 	}
-	m.clampCursor()
+	m.clamp()
 	return m, nil
 }
 
-func (m Model) visibleRows() []row { return filterRows(m.rows, m.filter.Value()) }
+func (m Model) visibleRows() []row { return filterRows(m.rows, m.filter.Value(), m.gapsOnly) }
 
-func (m Model) bodyHeight() int { return max(1, m.height-chromeLines-len(m.errorLines())) }
-
-func (m *Model) clampCursor() {
+// clamp keeps the cursor on a real cell and scrolls rows and columns so it
+// stays visible.
+func (m *Model) clamp() {
 	n := len(m.visibleRows())
 	m.cursorRow = max(0, min(m.cursorRow, n-1))
 	m.cursorCol = max(0, min(m.cursorCol, len(m.envs)-1))
+
 	h := m.bodyHeight()
-	if m.cursorRow < m.offset {
-		m.offset = m.cursorRow
+	if m.cursorRow < m.rowOffset {
+		m.rowOffset = m.cursorRow
 	}
-	if m.cursorRow >= m.offset+h {
-		m.offset = m.cursorRow - h + 1
+	if m.cursorRow >= m.rowOffset+h {
+		m.rowOffset = m.cursorRow - h + 1
 	}
-	m.offset = max(0, min(m.offset, n-1))
-}
+	m.rowOffset = max(0, min(m.rowOffset, n-1))
 
-func (m Model) View() tea.View {
-	v := tea.NewView(m.render())
-	v.AltScreen = true
-	v.WindowTitle = "gsm-tui"
-	return v
-}
+	m.colOffset = colWindow(len(m.envs), m.layout().fit, m.cursorCol, m.colOffset)
 
-func (m Model) render() string {
-	rows := m.visibleRows()
-	nameW := len("NAME")
-	for _, r := range rows {
-		nameW = max(nameW, lipgloss.Width(r.name))
-	}
-	nameW = min(nameW, maxNameWidth)
-	colW := minColWidth
-	for i := range m.envs {
-		colW = max(colW, lipgloss.Width(m.headerText(i))+2)
-	}
-
-	var b strings.Builder
-	// Header. Two leading columns hold the gap flag.
-	b.WriteString("  " + headerStyle.Render(pad("NAME", nameW)))
-	for i := range m.envs {
-		text := pad(m.headerText(i), colW)
-		if m.states[i].err != nil {
-			text = errorStyle.Render(text)
-		} else {
-			text = headerStyle.Render(text)
-		}
-		b.WriteString("  " + text)
-	}
-	b.WriteString("\n")
-
-	end := min(len(rows), m.offset+m.bodyHeight())
-	for ri := m.offset; ri < end; ri++ {
-		r := rows[ri]
-		flag := "  "
-		if r.flagged {
-			flag = gapStyle.Render("!") + " "
-		}
-		b.WriteString(flag + pad(truncate(r.name, nameW), nameW))
-		for ci, c := range r.cells {
-			text := pad(m.cellText(c), colW)
-			switch {
-			case ri == m.cursorRow && ci == m.cursorCol:
-				text = selectedStyle.Render(text)
-			case c.gap():
-				text = gapStyle.Render(text)
-			case c.kind == cellError:
-				text = errorStyle.Render(text)
-			case c.kind == cellUnknown:
-				text = dimStyle.Render(text)
-			}
-			b.WriteString("  " + text)
-		}
-		b.WriteString("\n")
-	}
-	if len(rows) == 0 {
-		b.WriteString(dimStyle.Render("  "+m.emptyText()) + "\n")
-	}
-	for _, line := range m.errorLines() {
-		b.WriteString(errorStyle.Render(truncate(line, max(10, m.width))) + "\n")
-	}
-	b.WriteString("\n" + m.statusLine(rows) + "\n")
-	if m.filtering {
-		b.WriteString(m.filter.View())
-	} else {
-		b.WriteString(dimStyle.Render("↑↓←→ move  / filter  esc clear filter  r refresh  q quit"))
-	}
-	return b.String()
-}
-
-func (m Model) headerText(i int) string {
-	st := m.states[i]
-	switch {
-	case st.loading:
-		return m.envs[i].Name + " …"
-	case st.err != nil:
-		return m.envs[i].Name + " ✗ " + errCode(st.err)
-	default:
-		return m.envs[i].Name
-	}
-}
-
-func (m Model) cellText(c cell) string {
-	switch c.kind {
-	case cellMissing:
-		return "—  missing"
-	case cellNoEnabled:
-		return "—  disabled"
-	case cellPresent:
-		return fmt.Sprintf("v%-3d %s", c.version.Number, age(m.now().Sub(c.version.Created)))
-	case cellError:
-		return "✗ " + errCode(c.err)
-	default:
-		return "…"
-	}
-}
-
-func (m Model) emptyText() string {
-	for _, st := range m.states {
-		if st.loading {
-			return "loading…"
-		}
-	}
-	if m.filter.Value() != "" {
-		return "no secrets match the filter"
-	}
-	return "no secrets"
-}
-
-// errorLines gives each failed environment's full error under the grid.
-func (m Model) errorLines() []string {
-	var lines []string
-	for i, st := range m.states {
-		if st.err != nil {
-			lines = append(lines, fmt.Sprintf("%s (%s): %v", m.envs[i].Name, m.envs[i].Project, st.err))
-		}
-	}
-	return lines
-}
-
-func (m Model) statusLine(rows []row) string {
-	flagged := 0
-	for _, r := range rows {
-		if r.flagged {
-			flagged++
-		}
-	}
-	s := fmt.Sprintf("%d secrets", len(rows))
-	if flagged > 0 {
-		s += ", " + gapStyle.Render(fmt.Sprintf("%d with gaps", flagged))
-	}
-	if q := m.filter.Value(); q != "" && !m.filtering {
-		s += dimStyle.Render("  filter: " + q)
-	}
-	return s
-}
-
-// errCode is a short label for a column header or cell; the full error is
-// listed under the grid.
-func errCode(err error) string {
-	if s, ok := status.FromError(err); ok && s.Code() != codes.Unknown {
-		switch s.Code() {
-		case codes.PermissionDenied, codes.Unauthenticated:
-			return "denied"
-		case codes.NotFound:
-			return "not found"
-		case codes.DeadlineExceeded:
-			return "timeout"
-		default:
-			return strings.ToLower(s.Code().String())
-		}
-	}
-	return "error"
-}
-
-func pad(s string, w int) string {
-	if gap := w - lipgloss.Width(s); gap > 0 {
-		return s + strings.Repeat(" ", gap)
-	}
-	return s
-}
-
-func truncate(s string, w int) string {
-	if lipgloss.Width(s) <= w {
-		return s
-	}
-	r := []rune(s)
-	for len(r) > 0 && lipgloss.Width(string(r))+1 > w {
-		r = r[:len(r)-1]
-	}
-	return string(r) + "…"
+	m.keys.Clear.SetEnabled(m.filter.Value() != "" || m.gapsOnly || m.help.ShowAll)
+	multi := len(m.envs) > 1
+	m.keys.Left.SetEnabled(multi)
+	m.keys.Right.SetEnabled(multi)
 }

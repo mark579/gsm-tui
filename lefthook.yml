@@ -11,3 +11,7 @@ pre-push:
   commands:
     test:
       run: go test -race ./...
+    # A go.mod or go.sum change usually changes vendorHash in flake.nix.
+    nix-build:
+      glob: "go.{mod,sum}"
+      run: nix build path:. --no-link

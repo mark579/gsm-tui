@@ -46,6 +46,37 @@ Manager.
 - Each environment loads independently. A project the user cannot list shows an error in
   its column header and the other columns still render.
 
+## Interface conventions
+
+Decided 2026-12-15 after a survey of lazygit, k9s, gh-dash, posting, harlequin and
+others. Direction: a minimal full-width grid (the k9s drill-down model), not panes.
+
+- **Layout.** One borderless grid under a title line (`gsm-tui`, secret and gap
+  counts, active filter). Details open as full-screen or overlay views with `enter`
+  or an action key and close with `esc`. A toggleable detail panel (`p`, gh-dash
+  style) may come in Phase 2, hidden on narrow terminals.
+- **Columns.** NAME stays fixed; environment columns scroll sideways when they do
+  not fit, with `‹`/`›` at the edges. Each cell shows the version on the left and a
+  faint, right-aligned age.
+- **Selection.** The selected cell has a blue background and the row name turns
+  bold. Without colour support, reverse video instead.
+- **Colour.** The 16 standard terminal colours only, so the user's theme (light or
+  dark) decides the exact shades. No Nerd Font icons; only common Unicode glyphs.
+  Colour is never the only signal: gaps carry `●` and the word "missing".
+- **Protected environments** have a marked, coloured header.
+- **Keys.** Arrows and `hjkl`, `/` filter, `!` gaps only, `?` full help, `esc` back
+  or clear (never quit), `q` quit, `ctrl+c` quit from anywhere, `r` refresh. The
+  footer shows only the keys that apply right now.
+- **Feedback.** A spinner in each loading column header. Errors stay in the header
+  or cell; the status line shows the full error for the selected column or cell.
+  Short-lived messages (e.g. the copy countdown) use the same status line and clear
+  themselves. A `7/9` position indicator sits at its right.
+- **Later phases.** Reveal opens an overlay that closes on any key and drops the
+  value. Writes go through a review screen naming environment, project, secret and
+  "create" vs "add version"; Cancel is the default; protected environments need the
+  typed secret name. Never: values in the grid or any preview, `esc` that quits,
+  single-key y/N for writes to protected environments.
+
 ## Actions (v1)
 
 All actions apply to the selected cell.
@@ -126,6 +157,11 @@ each one ends with something usable on its own.
 per-environment loading, error in the column header, flagged rows, sort, `/` filter.
 Never reads a value. Done when it answers "does this secret exist everywhere, and how old
 is each value" against real projects.
+
+**Phase 1.1 — Interface polish.** The grid adopts the interface conventions above:
+title line, selection, gap marker, header spinners, protected marker, context key
+hints and `?` help, status line, fixed NAME column with sideways scrolling, gaps-only
+toggle.
 
 **Phase 2 — Reading values.** Reveal, Copy (with clipboard clearing), Versions list,
 Compare values, Diff keys. Still no writes. This is where the value-handling safety

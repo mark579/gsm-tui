@@ -2,11 +2,14 @@ package ui
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -43,20 +46,46 @@ func fixture() *gsm.Fake {
 func loaded(t *testing.T, client gsm.Client) Model {
 	t.Helper()
 	m := New(client, envs, func() time.Time { return now })
-	m.render() // a fresh model must render before any load lands
 	for i := range envs {
-		next, _ := m.Update(m.load(i, m.gen)())
-		m = next.(Model)
+		m = update(m, m.load(i, m.gen)())
+	}
+	return update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+}
+
+func update(m Model, msg tea.Msg) Model {
+	next, _ := m.Update(msg)
+	return next.(Model)
+}
+
+func keys(s string) []tea.KeyPressMsg {
+	var out []tea.KeyPressMsg
+	for _, r := range s {
+		out = append(out, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	return out
+}
+
+func press(m Model, ks ...tea.KeyPressMsg) Model {
+	for _, k := range ks {
+		m = update(m, k)
 	}
 	return m
 }
 
-func press(m Model, keys ...tea.KeyPressMsg) Model {
-	for _, k := range keys {
-		next, _ := m.Update(k)
-		m = next.(Model)
+func screen(m Model) string { return ansi.Strip(m.render()) }
+
+func mustContain(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(out, w) {
+			t.Errorf("screen missing %q:\n%s", w, out)
+		}
 	}
-	return m
+}
+
+func TestFreshModelRendersLoading(t *testing.T) {
+	m := New(fixture(), envs, func() time.Time { return now })
+	mustContain(t, screen(m), "loading…", m.spinner.View()+" dev", "prod *")
 }
 
 func TestBuildRowsFlagsGaps(t *testing.T) {
@@ -78,12 +107,14 @@ func TestBuildRowsFlagsGaps(t *testing.T) {
 	}
 }
 
-func TestViewShowsVersionsAgesAndGaps(t *testing.T) {
-	out := loaded(t, fixture()).render()
-	for _, want := range []string{"v4   12d", "v7   2d", "—  missing", "—  disabled", "3 secrets", "2 with gaps"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("view missing %q:\n%s", want, out)
-		}
+func TestScreenShowsCellsTitleAndStatus(t *testing.T) {
+	out := screen(loaded(t, fixture()))
+	mustContain(t, out, "missing", "disabled", "3 secrets · 2 with gaps", "dev · p-dev", "1/3", "prod *")
+	if !regexp.MustCompile(`v4\s+12d`).MatchString(out) {
+		t.Errorf("no version/age cell:\n%s", out)
+	}
+	if got := strings.Count(out, "●"); got != 2 {
+		t.Errorf("gap markers = %d, want 2", got)
 	}
 }
 
@@ -91,17 +122,15 @@ func TestFailedProjectOnlyAffectsItsColumn(t *testing.T) {
 	f := fixture()
 	f.FailProject("p-prd", status.Error(codes.PermissionDenied, "secretmanager.secrets.list denied"))
 	m := loaded(t, f)
-	m.width = 200 // error lines are cut to the terminal width
-	out := m.render()
-	if !strings.Contains(out, "prod ✗ denied") {
-		t.Errorf("header does not show the error:\n%s", out)
-	}
-	if !strings.Contains(out, "secretmanager.secrets.list denied") {
-		t.Errorf("full error not listed:\n%s", out)
-	}
-	if !strings.Contains(out, "v4   12d") {
+	out := screen(m)
+	mustContain(t, out, "prod * ✗ denied")
+	if !regexp.MustCompile(`v4\s+12d`).MatchString(out) {
 		t.Errorf("other columns did not render:\n%s", out)
 	}
+	// The full error shows in the status line once prod is selected.
+	m = press(m, keys("ll")...)
+	mustContain(t, screen(m), "✗ prod (p-prd):", "secretmanager.secrets.list denied")
+
 	// sftp-host-key is only absent from prod. With prod unlistable that is
 	// unknown, not a gap, so the row must not be flagged.
 	for _, r := range m.rows {
@@ -111,38 +140,31 @@ func TestFailedProjectOnlyAffectsItsColumn(t *testing.T) {
 	}
 }
 
-func TestPerSecretErrorShowsInCell(t *testing.T) {
+func TestPerSecretErrorShowsInCellAndStatus(t *testing.T) {
 	f := fixture()
-	f.Put("p-prd", gsm.Secret{Name: "api-key", Err: status.Error(codes.PermissionDenied, "no")})
-	out := loaded(t, f).render()
-	if !strings.Contains(out, "✗ denied") {
-		t.Errorf("cell error not shown:\n%s", out)
-	}
+	f.Put("p-dev", gsm.Secret{Name: "api-key", Err: status.Error(codes.PermissionDenied, "no access")})
+	out := screen(loaded(t, f))
+	mustContain(t, out, "✗ denied", "✗ api-key in dev:", "no access")
 }
 
 func TestStaleLoadIgnoredAfterRefresh(t *testing.T) {
 	m := loaded(t, fixture())
 	old := m.load(0, m.gen)
-	m = press(m, tea.KeyPressMsg{Code: 'r', Text: "r"})
-	next, _ := m.Update(old())
-	if !next.(Model).states[0].loading {
+	m = press(m, keys("r")...)
+	if !update(m, old()).states[0].loading {
 		t.Fatal("result from before the refresh was applied")
 	}
 }
 
 func TestFilterAndCursor(t *testing.T) {
 	m := loaded(t, fixture())
-	m = press(m,
-		tea.KeyPressMsg{Code: '/', Text: "/"},
-		tea.KeyPressMsg{Code: 'K', Text: "K"}, // case-insensitive
-		tea.KeyPressMsg{Code: 'e', Text: "e"},
-		tea.KeyPressMsg{Code: 'y', Text: "y"},
-		tea.KeyPressMsg{Code: tea.KeyEnter},
-	)
+	m = press(m, keys("/Key")...) // case-insensitive
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	rows := m.visibleRows()
 	if len(rows) != 2 || rows[0].name != "api-key" || rows[1].name != "sftp-host-key" {
 		t.Fatalf("filter rows = %v", rows)
 	}
+	mustContain(t, screen(m), "filter: Key")
 	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyRight})
 	if m.cursorRow != 1 || m.cursorCol != 1 {
 		t.Errorf("cursor = %d,%d, want clamped to 1,1", m.cursorRow, m.cursorCol)
@@ -150,6 +172,79 @@ func TestFilterAndCursor(t *testing.T) {
 	m = press(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	if len(m.visibleRows()) != 3 {
 		t.Errorf("esc did not clear the filter")
+	}
+}
+
+func TestGapsOnly(t *testing.T) {
+	m := press(loaded(t, fixture()), keys("!")...)
+	if n := len(m.visibleRows()); n != 2 {
+		t.Fatalf("gaps only shows %d rows, want 2", n)
+	}
+	mustContain(t, screen(m), "gaps only", "1/2")
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.gapsOnly {
+		t.Error("esc did not turn off gaps only")
+	}
+}
+
+func TestHelpToggle(t *testing.T) {
+	m := press(loaded(t, fixture()), keys("?")...)
+	mustContain(t, screen(m), "page down", "* protected")
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.help.ShowAll {
+		t.Error("esc did not close help")
+	}
+	if strings.Contains(screen(m), "page down") {
+		t.Error("full help still shown")
+	}
+}
+
+func TestNarrowTerminalScrollsColumnsAndKeepsName(t *testing.T) {
+	m := update(loaded(t, fixture()), tea.WindowSizeMsg{Width: 50, Height: 20})
+	if fit := m.layout().fit; fit != 1 {
+		t.Fatalf("fit = %d, want 1 at width 50", fit)
+	}
+	out := screen(m)
+	mustContain(t, out, "NAME", "dev", "›")
+	if strings.Contains(out, "staging") {
+		t.Errorf("hidden column rendered:\n%s", out)
+	}
+	m = press(m, keys("ll")...)
+	out = screen(m)
+	mustContain(t, out, "NAME", "‹", "prod")
+	if strings.Contains(out, "›") {
+		t.Errorf("right marker shown at the last column:\n%s", out)
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if w := ansi.StringWidth(line); w > 50 {
+			t.Errorf("line wider than terminal (%d): %q", w, line)
+		}
+	}
+}
+
+func TestColWindow(t *testing.T) {
+	tests := []struct{ n, fit, cursor, offset, want int }{
+		{n: 3, fit: 3, cursor: 2, offset: 0, want: 0},
+		{n: 5, fit: 2, cursor: 3, offset: 0, want: 2},
+		{n: 5, fit: 2, cursor: 1, offset: 3, want: 1},
+		{n: 5, fit: 2, cursor: 2, offset: 1, want: 1}, // already visible: no jump
+		{n: 5, fit: 0, cursor: 4, offset: 0, want: 4}, // at least one column
+	}
+	for _, tc := range tests {
+		if got := colWindow(tc.n, tc.fit, tc.cursor, tc.offset); got != tc.want {
+			t.Errorf("colWindow(%+v) = %d, want %d", tc, got, tc.want)
+		}
+	}
+}
+
+func TestNoColorSelectionUsesReverse(t *testing.T) {
+	m := loaded(t, fixture())
+	if m.styles.selected.GetReverse() {
+		t.Fatal("colour terminals should use a background, not reverse")
+	}
+	m = update(m, tea.ColorProfileMsg{Profile: colorprofile.Ascii})
+	if !m.styles.selected.GetReverse() {
+		t.Error("no-colour terminals must use reverse video for the selection")
 	}
 }
 

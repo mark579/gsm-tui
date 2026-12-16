@@ -85,19 +85,37 @@ func cellFor(e envState, name string) cell {
 	}
 }
 
-// filterRows keeps rows whose name contains query, case-insensitively.
-func filterRows(rows []row, query string) []row {
-	if query == "" {
+// filterRows keeps rows whose name contains query, case-insensitively, and
+// with gapsOnly only flagged rows.
+func filterRows(rows []row, query string, gapsOnly bool) []row {
+	if query == "" && !gapsOnly {
 		return rows
 	}
 	q := strings.ToLower(query)
 	var out []row
 	for _, r := range rows {
+		if gapsOnly && !r.flagged {
+			continue
+		}
 		if strings.Contains(strings.ToLower(r.name), q) {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// colWindow returns the first visible environment column when only fit of n
+// columns fit, moving the previous first column (offset) as little as needed
+// to keep cursor visible.
+func colWindow(n, fit, cursor, offset int) int {
+	fit = max(1, min(fit, n))
+	if cursor < offset {
+		offset = cursor
+	}
+	if cursor >= offset+fit {
+		offset = cursor - fit + 1
+	}
+	return max(0, min(offset, n-fit))
 }
 
 // age formats a duration the way the grid shows it: 5m, 3h, 12d.
