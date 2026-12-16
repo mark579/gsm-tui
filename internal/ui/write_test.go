@@ -384,3 +384,11 @@ func TestDisableNewestAndRestoreOlderVersion(t *testing.T) {
 		t.Fatalf("restored %q", got)
 	}
 }
+
+func TestDemoTitleOnGridAndReview(t *testing.T) {
+	h, _ := writable(t)
+	h.m.deps.Demo = true
+	mustContain(t, h.text(), "DEMO · gsm-tui")
+	h.to("api-key", 0).act(enter).press(keys("x")...)
+	mustContain(t, h.text(), "DEMO · gsm-tui", "Disable version")
+}

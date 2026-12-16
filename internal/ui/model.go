@@ -46,6 +46,8 @@ type Deps struct {
 	ClipboardErr error
 	Now          func() time.Time
 
+	// Demo marks every screen as using disposable sample projects.
+	Demo bool
 	// ReadOnly disables every write action.
 	ReadOnly bool
 	// EditDir holds Add version's temp files; empty means editor.MemDir.

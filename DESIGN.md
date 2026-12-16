@@ -3,6 +3,25 @@
 Status: design settled for v1; the former open questions are answered under
 **Decisions**.
 
+## Try it locally
+
+Run `make demo` (or `nix develop path:. -c make demo`). Look for **DEMO** on
+every screen. The equivalent binary flag is `--demo`, which also works with
+`--readonly`. Without `--demo` the app uses your configured projects.
+
+The Google client sends its six Secret Manager RPCs to an in-process gRPC
+server. Demo mode skips the user config and Google credentials. It opens no
+network port, and each launch starts with fresh data. The editor and clipboard
+still use local programs, so stick to sample values. This does not test cloud
+permissions, organization policies or service availability.
+
+- Promote `smtp-password` from dev to protected prod with `p`. Type the name,
+  press Tab, then Enter to create it.
+- Select `api-key` and press `a` to edit, or Enter to try disabling v2 with
+  `x` and rolling back to v1 with `b`.
+- Compare `shared-token`, diff the keys of `app-config`, or inspect
+  `worker-token` in staging to see a disabled newest version.
+
 ## Problem
 
 Teams that run the same app in several environments (here: dev, staging, prod) keep their

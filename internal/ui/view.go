@@ -55,7 +55,7 @@ func (m Model) bodyHeight() int {
 func (m Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
-	v.WindowTitle = "gsm-tui"
+	v.WindowTitle = m.appTitle()
 	return v
 }
 
@@ -90,8 +90,15 @@ func (m Model) render() string {
 	return b.String()
 }
 
+func (m Model) appTitle() string {
+	if m.deps.Demo {
+		return "DEMO · gsm-tui"
+	}
+	return "gsm-tui"
+}
+
 func (m Model) titleLine() string {
-	left := m.styles.title.Render("gsm-tui")
+	left := m.styles.title.Render(m.appTitle())
 	var tags []string
 	if m.deps.ReadOnly {
 		tags = append(tags, "read-only")

@@ -455,7 +455,7 @@ func (m Model) renderDetail() string {
 	for len(body) < h {
 		body = append(body, "")
 	}
-	title := " " + m.styles.title.Render("gsm-tui") + m.styles.dim.Render(" › "+strings.Join(crumbs, " › "))
+	title := " " + m.styles.title.Render(m.appTitle()) + m.styles.dim.Render(" › "+strings.Join(crumbs, " › "))
 
 	var b strings.Builder
 	b.WriteString(truncate(title, m.width) + "\n\n")
