@@ -33,7 +33,7 @@ type cell struct {
 }
 
 // gap reports whether the cell is a hole a consumer would fall into: no
-// secret, or a secret with nothing enabled for "latest" to resolve to.
+// secret, or a secret without any enabled version.
 func (c cell) gap() bool { return c.kind == cellMissing || c.kind == cellNoEnabled }
 
 type row struct {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"time"
 
 	"charm.land/bubbles/v2/help"
@@ -16,12 +17,14 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/mark579/gsm-tui/internal/config"
+	"github.com/mark579/gsm-tui/internal/editor"
 	"github.com/mark579/gsm-tui/internal/gsm"
 )
 
 const (
 	loadTimeout  = 2 * time.Minute
 	readTimeout  = 30 * time.Second
+	writeTimeout = time.Minute
 	copyLifetime = 30 * time.Second
 	flashTime    = 4 * time.Second
 )
@@ -42,6 +45,15 @@ type Deps struct {
 	Clipboard    Clipboard
 	ClipboardErr error
 	Now          func() time.Time
+
+	// Demo marks every screen as using disposable sample projects.
+	Demo bool
+	// ReadOnly disables every write action.
+	ReadOnly bool
+	// EditDir holds Add version's temp files; empty means editor.MemDir.
+	EditDir string
+	// Getenv finds the editor; nil means os.Getenv.
+	Getenv func(string) string
 }
 
 type screen int
@@ -52,6 +64,8 @@ const (
 	screenVersions
 	screenCompare
 	screenDiff
+	screenPick   // Promote: choose the target environment
+	screenReview // confirm a write
 )
 
 // envLoadedMsg carries one environment's list result. gen discards results
@@ -114,6 +128,9 @@ type Model struct {
 	versions *versionsState
 	compare  *compareState
 	diff     *diffState
+	pick     *pickState
+	review   *reviewState
+	edit     *editState // the editor is open; set only on the grid
 
 	copied *pendingCopy
 	flash  flash
@@ -128,6 +145,12 @@ type Model struct {
 func New(envs []config.Env, deps Deps) Model {
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if deps.EditDir == "" {
+		deps.EditDir = editor.MemDir
+	}
+	if deps.Getenv == nil {
+		deps.Getenv = os.Getenv
 	}
 	fi := textinput.New()
 	fi.Prompt = "/"
@@ -151,10 +174,15 @@ func New(envs []config.Env, deps Deps) Model {
 // (value receiver), so all state is set up in New.
 func (m Model) Init() tea.Cmd { return tea.Batch(m.loadAll(), m.spinner.Tick) }
 
-// ClearCopied clears the clipboard if it still holds a value this model
-// copied. main calls it after the program exits, so quitting before the
-// countdown ends doesn't leave a secret behind.
-func (m Model) ClearCopied() error {
+// Close cleans up after the program exits: it zeroes any value still held,
+// removes an editor temp file the program quit before using, and clears the
+// clipboard if it still holds a value this model copied, so quitting early
+// doesn't leave a secret behind.
+func (m Model) Close() error {
+	m.closeDetail()
+	if m.edit != nil && m.edit.session != nil {
+		m.edit.session.Remove()
+	}
 	if m.copied == nil || m.deps.Clipboard == nil {
 		return nil
 	}
@@ -262,8 +290,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case revealMsg, versionsMsg, compareMsg, diffMsg:
 		return m.detailResult(msg), nil
 
+	case editValueMsg:
+		return m.editValue(msg)
+	case editResultMsg:
+		return m.editResult(msg)
+	case writeDoneMsg:
+		return m.writeDone(msg)
+
 	case tea.KeyPressMsg:
 		switch {
+		case m.edit != nil:
+			// Waiting for the editor to start or report back: only ctrl+c
+			// works, and Close removes the temp file.
+			if msg.String() == "ctrl+c" {
+				return m, tea.Quit
+			}
+			return m, nil
 		case m.screen != screenGrid:
 			return m.updateDetail(msg)
 		case m.filtering:
@@ -348,6 +390,10 @@ func (m Model) updateGrid(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.openCompare()
 	case key.Matches(msg, k.Diff):
 		return m.openDiff()
+	case key.Matches(msg, k.Add):
+		return m.startEdit()
+	case key.Matches(msg, k.Promote):
+		return m.openPick()
 	}
 	m.clamp()
 	return m, nil
@@ -401,6 +447,9 @@ func (m *Model) clamp() {
 	m.keys.Copy.SetEnabled(ok && c.kind == cellPresent)
 	m.keys.Compare.SetEnabled(present >= 2)
 	m.keys.Diff.SetEnabled(present >= 1)
+	write := !m.deps.ReadOnly
+	m.keys.Add.SetEnabled(write && ok && (c.kind == cellPresent || c.kind == cellNoEnabled))
+	m.keys.Promote.SetEnabled(write && ok && c.kind == cellPresent && len(m.envs) > 1)
 }
 
 // setFlash shows a short-lived status message.

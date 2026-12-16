@@ -60,4 +60,13 @@ type Client interface {
 	// Access returns the value of one version. Callers must not log it, put
 	// it in errors, or keep it longer than needed.
 	Access(ctx context.Context, project, secret string, version int) ([]byte, error)
+
+	// CreateSecret creates an empty secret with automatic replication.
+	CreateSecret(ctx context.Context, project, secret string) error
+
+	// AddVersion adds value as a new, enabled version and returns it.
+	AddVersion(ctx context.Context, project, secret string, value []byte) (Version, error)
+
+	// DisableVersion disables one version.
+	DisableVersion(ctx context.Context, project, secret string, version int) error
 }

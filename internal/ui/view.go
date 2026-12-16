@@ -55,7 +55,7 @@ func (m Model) bodyHeight() int {
 func (m Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
-	v.WindowTitle = "gsm-tui"
+	v.WindowTitle = m.appTitle()
 	return v
 }
 
@@ -90,9 +90,19 @@ func (m Model) render() string {
 	return b.String()
 }
 
+func (m Model) appTitle() string {
+	if m.deps.Demo {
+		return "DEMO · gsm-tui"
+	}
+	return "gsm-tui"
+}
+
 func (m Model) titleLine() string {
-	left := m.styles.title.Render("gsm-tui")
+	left := m.styles.title.Render(m.appTitle())
 	var tags []string
+	if m.deps.ReadOnly {
+		tags = append(tags, "read-only")
+	}
 	if q := m.filter.Value(); q != "" && !m.filtering {
 		tags = append(tags, "filter: "+q)
 	}
@@ -247,12 +257,13 @@ func (m Model) statusLine(rows []row) string {
 	return m.statusFrame(left, pos)
 }
 
-// statusFrame lays out the status line. A short-lived message takes
-// precedence over the copy countdown, which takes precedence over context.
+// statusFrame prioritizes the active write over earlier notifications.
 func (m Model) statusFrame(context, right string) string {
 	left := context
 	now := m.deps.Now()
 	switch {
+	case m.screen == screenReview && (m.review.busy || m.review.err != nil):
+		// Keep the review's progress or error visible.
 	case m.flash.text != "" && now.Before(m.flash.until):
 		if m.flash.isErr {
 			left = m.styles.err.Render("✗ " + m.flash.text)
@@ -274,7 +285,7 @@ func (m Model) footer() string {
 		return " " + m.filter.View() + "   " + m.help.ShortHelpView(m.keys.filterShortHelp())
 	}
 	if m.help.ShowAll {
-		legend := m.styles.dim.Render("● gap   * protected   vN latest enabled version   age since it was created")
+		legend := m.styles.dim.Render("● gap   * protected   vN newest enabled version   age since it was created")
 		return indent(m.help.FullHelpView(m.keys.gridFullHelp())) + "\n\n " + legend
 	}
 	return " " + m.help.ShortHelpView(m.keys.gridShortHelp())

@@ -3,6 +3,25 @@
 Status: design settled for v1; the former open questions are answered under
 **Decisions**.
 
+## Try it locally
+
+Run `make demo` (or `nix develop path:. -c make demo`). Look for **DEMO** on
+every screen. The equivalent binary flag is `--demo`, which also works with
+`--readonly`. Without `--demo` the app uses your configured projects.
+
+The Google client sends its six Secret Manager RPCs to an in-process gRPC
+server. Demo mode skips the user config and Google credentials. It opens no
+network port, and each launch starts with fresh data. The editor and clipboard
+still use local programs, so stick to sample values. This does not test cloud
+permissions, organization policies or service availability.
+
+- Promote `smtp-password` from dev to protected prod with `p`. Type the name,
+  press Tab, then Enter to create it.
+- Select `api-key` and press `a` to edit, or Enter to try disabling v2 with
+  `x` and rolling back to v1 with `b`.
+- Compare `shared-token`, diff the keys of `app-config`, or inspect
+  `worker-token` in staging to see a disabled newest version.
+
 ## Problem
 
 Teams that run the same app in several environments (here: dev, staging, prod) keep their
@@ -93,9 +112,9 @@ All actions apply to the selected cell.
 | Compare values | For the selected row, report which environments hold identical values. Never shows values. |
 | Diff keys | For the selected row, parse each environment's value as dotenv or JSON and show which key names each has. Never shows values. |
 
-Roll back re-adds the old payload instead of disabling newer versions because Secret
-Manager has no pinning: "latest" is the highest enabled version. Re-adding keeps history
-linear and leaves the newer version inspectable.
+Secret Manager's "latest" alias points to the newest created version, even if
+disabled. The grid shows the newest enabled version. Roll back copies the selected
+payload into a new version so readers using "latest" can access it again.
 
 Destroying versions is deliberately absent from v1; it is irreversible.
 
@@ -132,7 +151,7 @@ project = "example-prod"
 protected = true
 ```
 
-Column order follows file order.
+Column order follows file order. Environment names and project IDs must each be unique.
 
 ## Stack
 
@@ -196,6 +215,38 @@ environments), then Add version (`$EDITOR` in `/dev/shm`), Promote, Roll back, D
 Promote creates the secret in the target environment when it is missing there (decided
 2026-12-15), so the most common gap, a secret that was never created in prod, can be
 fixed from the grid.
+
+Phase 3 details (decided 2026-12-16):
+
+- **`--readonly`** disables every write action; the title line says "read-only".
+- **Review screen** before every write. It names the action, environment, project and
+  secret, and says "create secret" vs "add version". Focus starts on Cancel; `esc`
+  cancels. For `protected` environments Confirm stays disabled until the secret name
+  is typed exactly. Confirmation is blocked if the full review cannot fit.
+- **Add version** (`a`) works on cells whose secret exists. The temp file is prefilled
+  with the cell's current value (empty if none), so dotenv/JSON documents can be
+  edited in place. Unmodified files are ignored. For edits, one trailing newline
+  is stripped and the review says so. An unchanged or empty result saves nothing.
+- **Editor safety.** The temp file is in `/dev/shm`, mode 0600, removed when the
+  editor exits, including on error. A run killed while its editor is open cannot
+  clean up, so temp file names carry the process ID and the next start removes
+  files whose process no longer exists. Without `/dev/shm` (e.g. macOS) Add version is
+  unavailable. Editors can still leak contents through their own files: for
+  vi/vim/nvim the tool passes flags that disable swap, undo, backup and
+  viminfo/ShaDa. Other editors are not hardened; GUI editors with hot-exit backups
+  (e.g. VS Code) are not safe for secrets. `$VISUAL`, then `$EDITOR`, then `vi`.
+- **Promote** (`p`) picks a target environment, then reviews. The value is read and
+  written inside one command and never held in the model. If the target already
+  exists when creating it, refresh the column and require a new review. If creation
+  succeeds but adding v1 fails, report both outcomes, keep the secret, refresh the
+  destination and require a new review.
+- **Roll back** (`b`) and **Disable** (`x`) act on the version selected in the
+  Versions screen. Roll back needs an enabled version that is not already latest
+  (disabled versions cannot be read). Disabling the last enabled version is allowed,
+  with a warning. Disabling the newest version always warns that reads through
+  "latest" will fail, even when earlier versions are enabled.
+- After a write, the affected column reloads and the status line reports the new
+  version.
 
 ## Decisions
 

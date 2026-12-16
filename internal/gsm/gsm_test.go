@@ -132,6 +132,46 @@ func TestFakeListVersionsAndAccess(t *testing.T) {
 	}
 }
 
+func TestFakeWrites(t *testing.T) {
+	ctx := context.Background()
+	f := NewFake()
+	f.Now = func() time.Time { return t1 }
+
+	if _, err := f.AddVersion(ctx, "p", "new", []byte("x")); status.Code(err) != codes.NotFound {
+		t.Fatalf("add to missing secret: %v, want NotFound", err)
+	}
+	if err := f.CreateSecret(ctx, "p", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.CreateSecret(ctx, "p", "new"); status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("second create: %v, want AlreadyExists", err)
+	}
+
+	value := []byte("v1")
+	v, err := f.AddVersion(ctx, "p", "new", value)
+	if err != nil || v.Number != 1 || v.State != StateEnabled || !v.Created.Equal(t1) {
+		t.Fatalf("AddVersion = %+v, %v", v, err)
+	}
+	value[0] = 'X' // the fake must have copied it
+	if got, _ := f.Access(ctx, "p", "new", 1); string(got) != "v1" {
+		t.Errorf("stored value = %q", got)
+	}
+	if v, _ := f.AddVersion(ctx, "p", "new", []byte("v2")); v.Number != 2 {
+		t.Errorf("second version = %d", v.Number)
+	}
+
+	if err := f.DisableVersion(ctx, "p", "new", 2); err != nil {
+		t.Fatal(err)
+	}
+	secrets, _ := f.ListSecrets(ctx, "p")
+	if secrets[0].Latest == nil || secrets[0].Latest.Number != 1 {
+		t.Errorf("latest after disabling v2 = %+v, want v1", secrets[0].Latest)
+	}
+	if err := f.DisableVersion(ctx, "p", "new", 9); status.Code(err) != codes.NotFound {
+		t.Errorf("disable missing version: %v", err)
+	}
+}
+
 func TestStateString(t *testing.T) {
 	for s, want := range map[State]string{StateEnabled: "enabled", StateDisabled: "disabled", StateDestroyed: "destroyed", 0: "unknown"} {
 		if s.String() != want {

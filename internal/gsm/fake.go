@@ -21,6 +21,9 @@ type FakeVersion struct {
 // Fake is an in-memory Client for tests and local development. It reports
 // errors with the same gRPC codes as Secret Manager.
 type Fake struct {
+	// Now stamps versions added through AddVersion; nil means time.Now.
+	Now func() time.Time
+
 	mu          sync.Mutex
 	secrets     map[string]map[string][]FakeVersion // project → secret → versions, v1 first
 	projectErrs map[string]error
@@ -120,6 +123,57 @@ func (f *Fake) Access(_ context.Context, project, secret string, version int) ([
 		return nil, status.Errorf(codes.FailedPrecondition, "%s v%d is %s", secret, version, v.State)
 	}
 	return append([]byte(nil), v.Payload...), nil
+}
+
+// CreateSecret implements Client.
+func (f *Fake) CreateSecret(_ context.Context, project, secret string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.projectErrs[project]; err != nil {
+		return err
+	}
+	if _, ok := f.secrets[project][secret]; ok {
+		return status.Errorf(codes.AlreadyExists, "secret %s already exists in %s", secret, project)
+	}
+	if f.secrets[project] == nil {
+		f.secrets[project] = map[string][]FakeVersion{}
+	}
+	f.secrets[project][secret] = nil
+	return nil
+}
+
+// AddVersion implements Client. Created times come from Now when set.
+func (f *Fake) AddVersion(_ context.Context, project, secret string, value []byte) (Version, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	versions, err := f.lookup(project, secret)
+	if err != nil {
+		return Version{}, err
+	}
+	created := time.Now()
+	if f.Now != nil {
+		created = f.Now()
+	}
+	f.secrets[project][secret] = append(versions, FakeVersion{State: StateEnabled, Created: created, Payload: append([]byte(nil), value...)})
+	return Version{Number: len(versions) + 1, State: StateEnabled, Created: created}, nil
+}
+
+// DisableVersion implements Client.
+func (f *Fake) DisableVersion(_ context.Context, project, secret string, version int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	versions, err := f.lookup(project, secret)
+	if err != nil {
+		return err
+	}
+	if version < 1 || version > len(versions) {
+		return status.Errorf(codes.NotFound, "%s v%d not found", secret, version)
+	}
+	if versions[version-1].State == StateDestroyed {
+		return status.Errorf(codes.FailedPrecondition, "%s v%d is destroyed", secret, version)
+	}
+	versions[version-1].State = StateDisabled
+	return nil
 }
 
 func (f *Fake) lookup(project, secret string) ([]FakeVersion, error) {

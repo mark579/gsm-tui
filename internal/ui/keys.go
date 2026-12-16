@@ -14,6 +14,10 @@ type keyMap struct {
 
 	// Actions on the selected cell or row.
 	Versions, Reveal, Copy, Compare, Diff key.Binding
+	Add, Promote                          key.Binding
+
+	// Versions screen writes.
+	Rollback, Disable key.Binding
 
 	// Filter-input mode.
 	Apply, Cancel key.Binding
@@ -43,6 +47,10 @@ func newKeyMap() keyMap {
 		Copy:     key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy")),
 		Compare:  key.NewBinding(key.WithKeys("="), key.WithHelp("=", "compare")),
 		Diff:     key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "diff keys")),
+		Add:      key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add version")),
+		Promote:  key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "promote")),
+		Rollback: key.NewBinding(key.WithKeys("b"), key.WithHelp("b", "roll back")),
+		Disable:  key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "disable")),
 		Apply:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "apply")),
 		Cancel:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 		Back:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
@@ -50,14 +58,11 @@ func newKeyMap() keyMap {
 	}
 }
 
-// moveHint stands in for the four arrow bindings in the one-line footer.
-var moveHint = key.NewBinding(key.WithKeys("up", "down", "left", "right"), key.WithHelp("↑↓←→", "move"))
-
 // scrollHint stands in for up/down on detail screens.
 var scrollHint = key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "scroll"))
 
 func (k keyMap) gridShortHelp() []key.Binding {
-	return []key.Binding{moveHint, k.Versions, k.Reveal, k.Copy, k.Compare, k.Diff, k.Filter, k.Clear, k.Help, k.Quit}
+	return []key.Binding{k.Versions, k.Reveal, k.Copy, k.Compare, k.Diff, k.Add, k.Promote, k.Filter, k.Clear, k.Help, k.Quit}
 }
 
 func (k keyMap) gridFullHelp() [][]key.Binding {
@@ -65,6 +70,7 @@ func (k keyMap) gridFullHelp() [][]key.Binding {
 		{k.Up, k.Down, k.Left, k.Right},
 		{k.Top, k.Bottom, k.PageUp, k.PageDown},
 		{k.Versions, k.Reveal, k.Copy, k.Compare, k.Diff},
+		{k.Add, k.Promote},
 		{k.Filter, k.Gaps, k.Clear},
 		{k.Refresh, k.Help, k.Quit},
 	}
