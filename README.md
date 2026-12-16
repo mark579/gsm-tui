@@ -23,7 +23,7 @@ Try selecting `smtp-password` in dev. Press `p`, choose prod, and press Enter. T
 
 ## Connect your projects
 
-Set up Google Application Default Credentials and save your project IDs in `~/.config/gsm-tui/config.toml` (or pass `--config <path>`).
+Set up Google Application Default Credentials and save your project IDs (one environment per project) in `~/.config/gsm-tui/config.toml` (or pass `--config <path>`).
 
 ```toml
 [[env]]

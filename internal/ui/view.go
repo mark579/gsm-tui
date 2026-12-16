@@ -257,12 +257,13 @@ func (m Model) statusLine(rows []row) string {
 	return m.statusFrame(left, pos)
 }
 
-// statusFrame lays out the status line. A short-lived message takes
-// precedence over the copy countdown, which takes precedence over context.
+// statusFrame prioritizes the active write over earlier notifications.
 func (m Model) statusFrame(context, right string) string {
 	left := context
 	now := m.deps.Now()
 	switch {
+	case m.screen == screenReview && (m.review.busy || m.review.err != nil):
+		// Keep the review's progress or error visible.
 	case m.flash.text != "" && now.Before(m.flash.until):
 		if m.flash.isErr {
 			left = m.styles.err.Render("✗ " + m.flash.text)

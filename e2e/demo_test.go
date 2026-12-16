@@ -70,7 +70,17 @@ func (p terminal) wait(wants ...string) string {
 
 func start(t *testing.T, bin string, flags ...string) terminal {
 	t.Helper()
-	dir := t.TempDir()
+	// Unix socket paths are short. CI's TMPDIR plus the subtest name can
+	// exceed the limit before tmux even starts.
+	dir, err := os.MkdirTemp("/tmp", "gsm-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
 	p := terminal{t: t, dir: dir, socket: filepath.Join(dir, "tmux.sock")}
 	const script = `set -eu
 printf '%s' "$1" > "$HOME/edited-path"

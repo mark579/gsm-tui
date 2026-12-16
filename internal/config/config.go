@@ -64,6 +64,7 @@ func (c Config) validate() error {
 		return errors.New("no [[env]] entries")
 	}
 	seen := make(map[string]bool, len(c.Envs))
+	projects := make(map[string]string, len(c.Envs))
 	for i, e := range c.Envs {
 		if e.Name == "" {
 			return fmt.Errorf("env %d: name is empty", i+1)
@@ -74,6 +75,10 @@ func (c Config) validate() error {
 		if seen[e.Name] {
 			return fmt.Errorf("env %q: name used twice", e.Name)
 		}
+		if other, ok := projects[e.Project]; ok {
+			return fmt.Errorf("project %q used by both %q and %q", e.Project, other, e.Name)
+		}
+		projects[e.Project] = e.Name
 		seen[e.Name] = true
 	}
 	return nil

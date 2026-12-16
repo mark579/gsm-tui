@@ -151,7 +151,7 @@ project = "example-prod"
 protected = true
 ```
 
-Column order follows file order.
+Column order follows file order. Environment names and project IDs must each be unique.
 
 ## Stack
 
@@ -237,7 +237,9 @@ Phase 3 details (decided 2026-12-16):
   (e.g. VS Code) are not safe for secrets. `$VISUAL`, then `$EDITOR`, then `vi`.
 - **Promote** (`p`) picks a target environment, then reviews. The value is read and
   written inside one command and never held in the model. If the target already
-  exists when creating it, refresh the column and require a new review.
+  exists when creating it, refresh the column and require a new review. If creation
+  succeeds but adding v1 fails, report both outcomes, keep the secret, refresh the
+  destination and require a new review.
 - **Roll back** (`b`) and **Disable** (`x`) act on the version selected in the
   Versions screen. Roll back needs an enabled version that is not already latest
   (disabled versions cannot be read). Disabling the last enabled version is allowed,

@@ -46,10 +46,18 @@ protected = true
 
 func TestLoadRejects(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
-		"empty":        {``, "no [[env]]"},
-		"no name":      {"[[env]]\nproject = \"p\"", "name is empty"},
-		"no project":   {"[[env]]\nname = \"dev\"", "project is empty"},
-		"dup name":     {"[[env]]\nname = \"dev\"\nproject = \"a\"\n[[env]]\nname = \"dev\"\nproject = \"b\"", "used twice"},
+		"empty":      {``, "no [[env]]"},
+		"no name":    {"[[env]]\nproject = \"p\"", "name is empty"},
+		"no project": {"[[env]]\nname = \"dev\"", "project is empty"},
+		"dup name":   {"[[env]]\nname = \"dev\"\nproject = \"a\"\n[[env]]\nname = \"dev\"\nproject = \"b\"", "used twice"},
+		"duplicate project": {`[[env]]
+name = "prod"
+project = "example-prod"
+protected = true
+[[env]]
+name = "alias"
+project = "example-prod"
+`, `project "example-prod" used by both "prod" and "alias"`},
 		"misspelt key": {"[[env]]\nname = \"prod\"\nproject = \"p\"\nprotcted = true", "unknown keys"},
 		"bad toml":     {"[[env]\n", "read config"},
 	}

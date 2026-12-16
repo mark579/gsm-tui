@@ -92,6 +92,7 @@ type (
 	writeDoneMsg struct {
 		seq     int
 		version gsm.Version
+		created bool // CreateSecret succeeded, even if AddVersion failed
 		err     error
 	}
 )
@@ -379,13 +380,13 @@ func (m Model) writeCmd() tea.Cmd {
 	case actPromote:
 		srcProject, srcVersion, create := m.envs[st.src].Project, st.srcVersion, st.create
 		return func() tea.Msg {
-			ver, err := copyVersion(client, srcProject, project, name, srcVersion, create)
-			return writeDoneMsg{seq: seq, version: ver, err: err}
+			ver, created, err := copyVersion(client, srcProject, project, name, srcVersion, create)
+			return writeDoneMsg{seq: seq, version: ver, created: created, err: err}
 		}
 	case actRollback:
 		version := st.version
 		return func() tea.Msg {
-			ver, err := copyVersion(client, project, project, name, version, false)
+			ver, _, err := copyVersion(client, project, project, name, version, false)
 			return writeDoneMsg{seq: seq, version: ver, err: err}
 		}
 	default: // actDisable
@@ -400,35 +401,40 @@ func (m Model) writeCmd() tea.Cmd {
 
 // copyVersion adds src's version of secret as a new version in dst, creating
 // the secret first when asked. The value never leaves this function.
-func copyVersion(client gsm.Client, src, dst, secret string, version int, create bool) (gsm.Version, error) {
+func copyVersion(client gsm.Client, src, dst, secret string, version int, create bool) (gsm.Version, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	v, err := client.Access(ctx, src, secret, version)
 	if err != nil {
-		return gsm.Version{}, fmt.Errorf("read v%d: %w", version, err)
+		return gsm.Version{}, false, fmt.Errorf("read v%d: %w", version, err)
 	}
 	defer values.Zero(v)
 	if create {
 		if err := client.CreateSecret(ctx, dst, secret); err != nil {
-			return gsm.Version{}, fmt.Errorf("create secret: %w", err)
+			return gsm.Version{}, false, fmt.Errorf("create secret: %w", err)
 		}
 	}
-	return client.AddVersion(ctx, dst, secret, v)
+	ver, err := client.AddVersion(ctx, dst, secret, v)
+	return ver, create, err
 }
 
 // writeDone reports the result, reloads the affected column, and returns to
-// where the review came from. A failure stays on the review so it can be
-// read and retried.
+// where the review came from. A changed destination invalidates the review.
 func (m Model) writeDone(msg writeDoneMsg) (tea.Model, tea.Cmd) {
 	st := m.review
 	if m.screen != screenReview || st == nil || msg.seq != st.seq {
 		return m, nil
 	}
 	if msg.err != nil {
-		if st.create && status.Code(msg.err) == codes.AlreadyExists {
+		if st.create && (msg.created || status.Code(msg.err) == codes.AlreadyExists) {
+			env := m.envs[st.env].Name
+			text := fmt.Sprintf("Secret already exists in %s. Review promotion again.", env)
+			if msg.created {
+				text = fmt.Sprintf("Secret created, adding v1 failed (%s). Review again: %s in %s", errCode(msg.err), st.secret, env)
+			}
 			m = m.closeReview()
 			reload := m.reloadEnv(st.env)
-			next, flash := m.setFlash(fmt.Sprintf("Secret already exists in %s. Review promotion again.", m.envs[st.env].Name), true)
+			next, flash := m.setFlash(text, true)
 			return next, tea.Batch(reload, flash)
 		}
 		st.busy, st.err = false, msg.err

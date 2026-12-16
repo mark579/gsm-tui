@@ -392,3 +392,45 @@ func TestDemoTitleOnGridAndReview(t *testing.T) {
 	h.to("api-key", 0).act(enter).press(keys("x")...)
 	mustContain(t, h.text(), "DEMO · gsm-tui", "Disable version")
 }
+
+func TestPromotePartialFailureRequiresNewReview(t *testing.T) {
+	f := fixture()
+	h := loaded(t, failingWrites{f})
+	h.to("sftp-host-key", 0).press(keys("p")...).press(down, enter)
+	h.press(keys("sftp-host-key")...).press(tab).act(enter)
+	if h.m.screen != screenGrid || h.m.review != nil || !h.m.states[2].loading {
+		t.Fatal("expected stale review to close and prod to reload")
+	}
+	mustContain(t, h.text(), "Secret created, adding v1 failed (denied). Review again: sftp-host-key in prod")
+	vs, err := f.ListVersions(t.Context(), "p-prd", "sftp-host-key")
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected an empty secret, got %d versions, err %v", len(vs), err)
+	}
+	h.m = update(h.m, h.m.load(2, h.m.gen)())
+	h.to("sftp-host-key", 2)
+	if _, c, _ := h.m.selected(); c.kind != cellNoEnabled {
+		t.Fatal("grid did not reflect the empty secret")
+	}
+	h.to("sftp-host-key", 0).press(keys("p")...).press(down, enter)
+	mustContain(t, h.text(), "add a new version")
+	if h.m.review.canConfirm(true) || h.m.review.confirm || h.m.review.create {
+		t.Fatal("retry must require fresh confirmation without recreating the secret")
+	}
+}
+
+func TestWriteStatusTakesPriorityOverCopy(t *testing.T) {
+	h := loaded(t, failingWrites{fixture()})
+	h.m.deps.EditDir = t.TempDir()
+	h.to("api-key", 0).act(keys("c")[0])
+	mustContain(t, h.text(), "clipboard clears")
+	h.edit(t, "val-shared", "val-new", nil).press(tab)
+	next, cmd := h.m.Update(enter)
+	h.m = next.(Model)
+	mustContain(t, h.text(), "writing…")
+	h.m = update(h.m, cmd().(tea.BatchMsg)[0]())
+	mustContain(t, h.text(), "PermissionDenied")
+	h.m.flash = flash{text: "prior message", until: now.Add(time.Second)}
+	mustContain(t, h.text(), "PermissionDenied")
+	h.press(esc)
+	mustContain(t, h.text(), "prior message")
+}
