@@ -11,7 +11,21 @@
 
 ## Install
 
-Download **one archive** and [SHA256SUMS](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/SHA256SUMS) into an empty directory. [v1.0.0-rc.1](https://github.com/mark579/gsm-tui/releases/tag/v1.0.0-rc.1) is a pre-release. The builds are unsigned and macOS builds are unnotarized.
+On Linux or macOS (x86-64 or ARM64), download the [installer](install.sh), inspect it, then run it.
+
+```sh
+curl -q -fsSLO https://raw.githubusercontent.com/mark579/gsm-tui/main/install.sh
+sh install.sh
+```
+
+The script checks the archive against a pinned SHA-256 digest and installs **v1.0.0-rc.1** in `~/.local/bin/gsm` without sudo. Follow the printed PATH instructions if needed. To upgrade, repeat both commands. This replaces the existing `gsm` at that path.
+
+This pre-release is unsigned. The macOS builds are unnotarized.
+
+<details>
+<summary>Manual download, Nix or source build</summary>
+
+Download **one archive** and [SHA256SUMS](https://github.com/mark579/gsm-tui/releases/download/v1.0.0-rc.1/SHA256SUMS) into an empty directory.
 
 | Platform | Intel or AMD (x86-64) | ARM64 |
 | --- | --- | --- |
@@ -37,6 +51,10 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 If needed, add the `export` line to your shell profile for future sessions. To build from source, run `make build` in the repository and use `./bin/gsm`.
+
+To try the demo with Nix without installing, run `nix run github:mark579/gsm-tui/v1.0.0-rc.1 -- --demo`.
+
+</details>
 
 ## Try the demo
 
