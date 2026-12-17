@@ -23,6 +23,7 @@ lint:
 	sh e2e/check-imports.sh
 
 test:
+	sh e2e/install.sh
 	go test -race -count=1 ./...
 
 e2e:
